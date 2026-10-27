@@ -647,34 +647,7 @@ public class GitDestination implements Destination<GitRevision> {
       // ...and untracked ones:
       scratchClone.forceClean();
 
-      GitRevision afterRebaseRev = null;
-      if (baseline != null && rebase) {
-        ImmutableList<Path> rebaseLocks = ImmutableList.of(
-            alternate.getGitDir().resolve("rebase-apply"),
-            alternate.getGitDir().resolve("rebase-merge"));
-        for (Path rebaseLock : rebaseLocks) {
-          if (Files.exists(rebaseLock)) {
-            console.warn("Removing previous rebase failure lock: " + rebaseLock);
-            deleteRecursively(rebaseLock);
-          }
-        }
-
-        // Note that it is a different work-tree from the previous reset
-        alternate.simpleCommand("reset", "--hard");
-        ValidationException.checkCondition(localBranchRevision != null,
-            "Unable to rebase because the local branch's revision was not resolvable.");
-        alternate
-            .rebaseCmd(localBranchRevision.getHash())
-            .errorAdvice("Please consider to use flag --nogit-destination-rebase to workaround")
-            .run();
-        afterRebaseRev = alternate.resolveReference("HEAD");
-        if (afterRebaseRev.getHash().equals(localBranchRevision.getHash())) {
-          throw new EmptyChangeException("Empty change after rebase. The only affected"
-              + " paths were already applied in main branch. This usually happens if"
-              + " in presubmit workflows where the used config file is more up-to-date"
-              + " than the origin change baseline.");
-        }
-      }
+      GitRevision afterRebaseRev = maybeRebase(alternate, baseline, localBranchRevision, console);
 
       String localBranchName = "";
       if (localRepoPath != null) {
@@ -870,6 +843,48 @@ public class GitDestination implements Destination<GitRevision> {
         // Update the local branch to use the baseline
         repo.simpleCommand("update-ref", state.localBranch, baseline);
       }
+    }
+
+    @Nullable
+    private GitRevision maybeRebase(
+        GitRepository alternate,
+        @Nullable String baseline,
+        @Nullable GitRevision localBranchRevision,
+        Console console)
+        throws RepoException, ValidationException, IOException {
+      if (!rebase || baseline == null) {
+        return null;
+      }
+
+      ImmutableList<Path> rebaseLocks =
+          ImmutableList.of(
+              alternate.getGitDir().resolve("rebase-apply"),
+              alternate.getGitDir().resolve("rebase-merge"));
+      for (Path rebaseLock : rebaseLocks) {
+        if (Files.exists(rebaseLock)) {
+          console.warn("Removing previous rebase failure lock: " + rebaseLock);
+          deleteRecursively(rebaseLock);
+        }
+      }
+
+      // Note that it is a different work-tree from the previous reset
+      alternate.simpleCommand("reset", "--hard");
+      ValidationException.checkCondition(
+          localBranchRevision != null,
+          "Unable to rebase because the local branch's revision was not resolvable.");
+      alternate
+          .rebaseCmd(localBranchRevision.getHash())
+          .errorAdvice("Please consider to use flag --nogit-destination-rebase to workaround")
+          .run();
+      GitRevision afterRebaseRev = alternate.resolveReference("HEAD");
+      if (afterRebaseRev.getHash().equals(localBranchRevision.getHash())) {
+        throw new EmptyChangeException(
+            "Empty change after rebase. The only affected"
+                + " paths were already applied in main branch. This usually happens if"
+                + " in presubmit workflows where the used config file is more up-to-date"
+                + " than the origin change baseline.");
+      }
+      return afterRebaseRev;
     }
 
     @Nullable
