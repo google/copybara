@@ -49,6 +49,7 @@ import com.google.copybara.hg.HgOriginOptions;
 import com.google.copybara.html.HtmlModule;
 import com.google.copybara.http.HttpModule;
 import com.google.copybara.http.HttpOptions;
+import com.google.copybara.jj.JjModule;
 import com.google.copybara.jj.JjOptions;
 import com.google.copybara.onboard.GeneratorOptions;
 import com.google.copybara.onboard.ai.AiOnboardOptions;
@@ -116,6 +117,7 @@ public class ModuleSupplier {
             options.get(JjOptions.class)),
         new GitModule(options),
         new HgModule(options),
+        new JjModule(),
         folderModule,
         new FormatModule(
             options.get(WorkflowOptions.class), options.get(BuildifierOptions.class), general),

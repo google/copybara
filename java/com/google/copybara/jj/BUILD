@@ -39,10 +39,16 @@ java_library(
         ":core",
         "//java/com/google/copybara:base",
         "//java/com/google/copybara:general_options",
+        "//java/com/google/copybara/config:base",
+        "//java/com/google/copybara/doc:annotations",  # Keep it, needed for doc generation
         "//java/com/google/copybara/exception",
+        "//java/com/google/copybara/transform/patch",
+        "//java/com/google/copybara/util",
         "//java/com/google/copybara/util/console",
         "//third_party:guava",
         "//third_party:jcommander",
+        "//third_party:jsr305",
+        "//third_party:starlark",
     ],
 )
 
