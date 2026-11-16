@@ -79,6 +79,10 @@ public final class CliJjRepositoryTest {
     try {
       new Command(new String[] {"jj", "--version"}).execute();
     } catch (CommandException e) {
+      // CI sets COPYBARA_REQUIRE_JJ so a missing jj binary fails instead of silently skipping.
+      if (System.getenv("COPYBARA_REQUIRE_JJ") != null) {
+        throw new AssertionError("jj binary is required but was not found on PATH", e);
+      }
       Assume.assumeTrue("jj binary not found on PATH", false);
     }
     return "jj";
