@@ -510,7 +510,9 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
                     + " name instead of the one provided by the origin. This allows to to have"
                     + " two migrations to the same destination without the other migration changes"
                     + " interfering this migration. I can also serve to clearly state where the"
-                    + " change is coming from.",
+                    + " change is coming from. In `CHANGE_REQUEST` mode this label is only used to"
+                    + " find the baseline in the origin; if `set_rev_id` is true, the label written"
+                    + " to the destination is still the one provided by the origin.",
             defaultValue = "None",
             positional = false),
         @Param(
@@ -648,13 +650,7 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
         "Invalid custom_rev_id format. Format: %s",
         CUSTOM_REVID_FORMAT.pattern());
 
-    if (setRevId) {
-      check(
-          mode != WorkflowMode.CHANGE_REQUEST || customRevId == null,
-          "custom_rev_id is not allowed to be used in CHANGE_REQUEST mode if"
-              + " set_rev_id is set to true. custom_rev_id is used for looking"
-              + " for the baseline in the origin. No revId is stored in the destination.");
-    } else {
+    if (!setRevId) {
       check(
           mode == WorkflowMode.CHANGE_REQUEST || mode == WorkflowMode.CHANGE_REQUEST_FROM_SOT,
           "'set_rev_id = False' is only supported"

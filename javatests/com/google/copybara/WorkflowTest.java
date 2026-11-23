@@ -2398,15 +2398,22 @@ public class WorkflowTest {
 
   @Test
   public void changeRequest_customRevIdLabelWithSetRevId() throws Exception {
+    origin
+        .addSimpleChange(
+            0, "One Change\n\n" + destination.getLabelNameWhenOrigin() + "=41\nCUSTOM_REV_ID=42")
+        .addSimpleChange(1, "Second Change");
+
     extraWorkflowFields = ImmutableList.of("custom_rev_id = \"CUSTOM_REV_ID\"");
     setRevId = true;
-    ValidationException e =
-        assertThrows(ValidationException.class, () -> changeRequestWorkflow(null));
-    assertThat(e)
-        .hasMessageThat()
-        .containsMatch(
-            "custom_rev_id is not allowed to be used in CHANGE_REQUEST mode if "
-                + "set_rev_id is set to true. custom_rev_id is used");
+    Workflow<?, ?> workflow = changeRequestWorkflow(null);
+    workflow.run(workdir, ImmutableList.of("1"));
+    ProcessedChange change = destination.processed.get(0);
+
+    // custom_rev_id is used to find the baseline in the origin...
+    assertThat(change.getBaseline()).isEqualTo("42");
+    // ...but the destination records the revision with the origin's own label.
+    assertThat(change.isSetRevId()).isTrue();
+    assertThat(change.getRevIdLabel()).isEqualTo(DummyOrigin.LABEL_NAME);
   }
 
   @Test

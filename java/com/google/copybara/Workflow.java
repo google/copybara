@@ -426,12 +426,7 @@ public class Workflow<O extends Revision, D extends Revision> implements Migrati
     checkCondition(
         !isSmartPrune() || mode == CHANGE_REQUEST,
         "'smart_prune = True' is only supported for CHANGE_REQUEST mode.");
-    if (isSetRevId()) {
-      checkCondition(mode != CHANGE_REQUEST || customRevId == null,
-          "custom_rev_id is not allowed to be used in CHANGE_REQUEST mode if"
-              + " set_rev_id is set to true. custom_rev_id is used for looking"
-              + " for the baseline in the origin. No revId is stored in the destination.");
-    } else {
+    if (!isSetRevId()) {
       checkCondition(
           mode == CHANGE_REQUEST || mode == CHANGE_REQUEST_FROM_SOT,
           "'set_rev_id = False' is only supported"
@@ -565,6 +560,16 @@ public class Workflow<O extends Revision, D extends Revision> implements Migrati
 
   String getRevIdLabel() {
     return customRevId != null ? customRevId : origin.getLabelName();
+  }
+
+  /**
+   * Returns the label used to record the migrated origin revision in the destination.
+   *
+   * <p>In {@code CHANGE_REQUEST} mode, {@code custom_rev_id} only selects the label used to find
+   * the baseline in the origin, so the origin's own label is written to the destination.
+   */
+  String getDestinationRevIdLabel() {
+    return mode == CHANGE_REQUEST ? origin.getLabelName() : getRevIdLabel();
   }
 
   /** Create a writer that respects the effectiveDryRunMode value */

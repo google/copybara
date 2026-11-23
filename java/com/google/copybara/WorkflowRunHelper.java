@@ -784,7 +784,7 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
                   rawSourceRef,
                   getWorkflow().isSetRevId(),
                   transformWork::getAllLabels,
-                  getWorkflow().getRevIdLabel())
+                  getWorkflow().getDestinationRevIdLabel())
               .withDestinationInfo(transformWork.getDestinationInfo());
 
       ImmutableList<String> mergeErrorPaths = null;
