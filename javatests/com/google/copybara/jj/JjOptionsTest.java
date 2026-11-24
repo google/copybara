@@ -45,7 +45,7 @@ public final class JjOptionsTest {
     workdir = tempFolder.newFolder("workdir").toPath();
     console = new TestingConsole();
     options = new OptionsBuilder().setHomeDir(tempFolder.newFolder("home").toString());
-    options.jj.jjBin = JjRepositoryTest.setUpJjBin();
+    options.jj.jjBin = CliJjRepositoryTest.setUpJjBin();
   }
 
   @Test
@@ -73,7 +73,7 @@ public final class JjOptionsTest {
     options.jj.committerName = "Bara Kopi";
     options.jj.committerEmail = "bara@kopi.io";
 
-    JjRepository repo = options.jj.createRepo(workdir, console);
+    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console);
 
     assertThat(getRepoConfig(repo, "user.name")).isEqualTo("Bara Kopi");
     assertThat(getRepoConfig(repo, "user.email")).isEqualTo("bara@kopi.io");
@@ -83,7 +83,7 @@ public final class JjOptionsTest {
 
   @Test
   public void createRepo_withoutCommitterOptions_doesNotSetRepoUserAndEmail() throws Exception {
-    JjRepository repo = options.jj.createRepo(workdir, console);
+    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console);
 
     String repoConfig = getRepoScopedConfig(repo);
     assertThat(repoConfig).doesNotContain("user.name");
@@ -92,20 +92,20 @@ public final class JjOptionsTest {
 
   @Test
   public void createRepo_initializesNonColocatedRepo() throws Exception {
-    JjRepository repo = options.jj.createRepo(workdir, console);
+    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console);
 
     assertThat(repo.getRepoDir().toString()).isEqualTo(workdir.resolve("jj_repo").toString());
     assertThat(Files.isDirectory(repo.getRepoDir().resolve(".jj/repo"))).isTrue();
     assertThat(Files.exists(repo.getRepoDir().resolve(".git"))).isFalse();
   }
 
-  private static String getRepoConfig(JjRepository repo, String name) throws RepoException {
+  private static String getRepoConfig(CliJjRepository repo, String name) throws RepoException {
     return repo.simpleCommand("--no-pager", "--color=never", "config", "get", name)
         .getStdout()
         .trim();
   }
 
-  private static String getRepoScopedConfig(JjRepository repo) throws RepoException {
+  private static String getRepoScopedConfig(CliJjRepository repo) throws RepoException {
     return repo.simpleCommand("--no-pager", "--color=never", "config", "list", "--repo")
         .getStdout();
   }

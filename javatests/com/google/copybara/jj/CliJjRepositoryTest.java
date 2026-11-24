@@ -43,12 +43,12 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(TestParameterInjector.class)
-public final class JjRepositoryTest {
+public final class CliJjRepositoryTest {
 
   private Path repoDir;
   private Path sourceDir;
   private Path targetDir;
-  private JjRepository repo;
+  private CliJjRepository repo;
 
   @Before
   public void setUp() throws Exception {
@@ -56,12 +56,8 @@ public final class JjRepositoryTest {
     sourceDir = Files.createTempDirectory("source");
     targetDir = Files.createTempDirectory("target_root").resolve("target");
     repo =
-        new JjRepository(
-            repoDir,
-            setUpJjBin(),
-            getJjEnv(),
-            /* verbose= */ true,
-            DEFAULT_TIMEOUT);
+        new CliJjRepository(
+            repoDir, setUpJjBin(), getJjEnv(), /* verbose= */ true, DEFAULT_TIMEOUT);
   }
 
   static ImmutableMap<String, String> getJjEnv() throws IOException {

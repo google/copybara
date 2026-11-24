@@ -27,6 +27,7 @@ import com.google.common.jimfs.Jimfs;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
+import com.google.copybara.jj.CliJjRepository;
 import com.google.copybara.jj.JjRepository;
 import com.google.copybara.revision.Change;
 import com.google.copybara.revision.Changes;
@@ -1443,7 +1444,7 @@ transformation = core.transform([test])
 
   /** Returns a {@link JjRepository} that is never initialized on disk; no jj binary is needed. */
   private JjRepository newUninitializedJjRepo() {
-    return new JjRepository(
+    return new CliJjRepository(
         workdir.resolve("jj_repo"),
         "jj",
         ImmutableMap.of(),

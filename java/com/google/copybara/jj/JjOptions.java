@@ -59,14 +59,14 @@ public class JjOptions implements Option {
 
     Path repoDir = workdir.resolve(JJ_REPO_SUBDIR);
     console.verboseFmt("Initializing jj repository at %s", repoDir);
-    JjRepository repo = newRepo(repoDir);
+    CliJjRepository repo = newRepo(repoDir);
     initRepo(repo);
     return repo;
   }
 
-  /** Instantiates an uninitialized {@link JjRepository} rooted at {@code repoDir}. */
-  private JjRepository newRepo(Path repoDir) {
-    return new JjRepository(
+  /** Instantiates an uninitialized {@link CliJjRepository} rooted at {@code repoDir}. */
+  private CliJjRepository newRepo(Path repoDir) {
+    return new CliJjRepository(
         repoDir,
         jjBin,
         generalOptions.getEnvironment(),
@@ -78,7 +78,7 @@ public class JjOptions implements Option {
    * Initializes {@code repo} on disk as a non-colocated jj repository and applies the configured
    * committer identity.
    */
-  private void initRepo(JjRepository repo) throws RepoException {
+  private void initRepo(CliJjRepository repo) throws RepoException {
     repo.init();
     if (!committerName.isEmpty()) {
       repo.simpleCommand("config", "set", "--repo", "user.name", committerName);
