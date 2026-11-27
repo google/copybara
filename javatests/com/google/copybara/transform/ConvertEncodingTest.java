@@ -83,6 +83,63 @@ public class ConvertEncodingTest {
         .isEqualTo("ÿÿ");
   }
 
+  @Test
+  public void skipsSymlinks() throws Exception {
+    Transformation t =
+        skylark.eval(
+            "m",
+            ""
+                + "m = core.convert_encoding("
+                + "   before = 'ISO-8859-1',"
+                + "   after = 'UTF-8',"
+                + "   paths = glob(['**.txt']),"
+                + ")");
+
+    Path outsideDir = checkoutDir.getFileSystem().getPath("/outside");
+    Files.createDirectories(outsideDir);
+    Path outsideFile = outsideDir.resolve("secret.txt");
+    Files.writeString(outsideFile, "ÿÿ", StandardCharsets.ISO_8859_1);
+    byte[] originalOutsideBytes = Files.readAllBytes(outsideFile);
+
+    Path symlink = checkoutDir.resolve("link.txt");
+    Files.createSymbolicLink(symlink, outsideFile);
+    Files.writeString(checkoutDir.resolve("regular.txt"), "ÿÿ", StandardCharsets.ISO_8859_1);
+
+    TransformationStatus status = transform(t);
+
+    assertThat(status.isSuccess()).isTrue();
+    assertThat(Files.readString(checkoutDir.resolve("regular.txt"), StandardCharsets.UTF_8))
+        .isEqualTo("ÿÿ");
+    assertThat(Files.isSymbolicLink(symlink)).isTrue();
+    assertThat(Files.readAllBytes(outsideFile)).isEqualTo(originalOutsideBytes);
+  }
+
+  @Test
+  public void onlySymlink_isNoop() throws Exception {
+    Transformation t =
+        skylark.eval(
+            "m",
+            ""
+                + "m = core.convert_encoding("
+                + "   before = 'ISO-8859-1',"
+                + "   after = 'UTF-8',"
+                + "   paths = glob(['only_link.txt']),"
+                + ")");
+
+    Path outsideDir = checkoutDir.getFileSystem().getPath("/outside");
+    Files.createDirectories(outsideDir);
+    Path outsideFile = outsideDir.resolve("secret.txt");
+    Files.writeString(outsideFile, "ÿÿ", StandardCharsets.ISO_8859_1);
+    byte[] originalOutsideBytes = Files.readAllBytes(outsideFile);
+
+    Files.createSymbolicLink(checkoutDir.resolve("only_link.txt"), outsideFile);
+
+    TransformationStatus status = transform(t);
+
+    assertThat(status.isNoop()).isTrue();
+    assertThat(Files.readAllBytes(outsideFile)).isEqualTo(originalOutsideBytes);
+  }
+
   @CanIgnoreReturnValue
   private TransformationStatus transform(Transformation t) throws Exception {
     return t.transform(TransformWorks.of(checkoutDir, "testmsg", console));

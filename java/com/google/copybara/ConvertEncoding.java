@@ -49,8 +49,10 @@ public class ConvertEncoding implements Transformation {
     Path checkoutDir = work.getCheckoutDir();
     Set<FileState> files = new HashSet<>();
     for (FileState f : work.getTreeState().find(paths.relativeTo(checkoutDir))) {
-      Files.writeString(f.getPath(), Files.readString(f.getPath(), before), after);
-      files.add(f);
+      if (!Files.isSymbolicLink(f.getPath())) {
+        Files.writeString(f.getPath(), Files.readString(f.getPath(), before), after);
+        files.add(f);
+      }
     }
     work.getTreeState().notifyModify(files);
     return files.isEmpty()
