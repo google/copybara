@@ -160,7 +160,7 @@ public class AiOnboardCmd implements CopybaraCmd {
       Optional<String> repaired =
           repair(
               repairPolicy.get(),
-              new RepairPolicy.Request(archetype, answers, currentConfig, errors),
+              new RepairPolicy.Request(archetype, answers, currentConfig, errors, repoContext),
               attempt,
               maxAttempts,
               console);

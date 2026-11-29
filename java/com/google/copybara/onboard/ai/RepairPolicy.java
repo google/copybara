@@ -19,6 +19,7 @@ package com.google.copybara.onboard.ai;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import java.util.Optional;
+import javax.annotation.Nullable;
 
 /** Decides whether a generated config that failed validation can be fixed without the user. */
 public interface RepairPolicy {
@@ -30,12 +31,24 @@ public interface RepairPolicy {
    * @param answers the user's survey answers, keyed by the field name used in the prompt
    * @param config the config that failed validation
    * @param errors the validation errors
+   * @param repoContext the repository context that was sent with the generation prompt, if any
    */
   record Request(
       String archetype,
       ImmutableMap<String, String> answers,
       String config,
-      ImmutableList<String> errors) {}
+      ImmutableList<String> errors,
+      @Nullable String repoContext) {
+
+    /** A request without repository context. */
+    public Request(
+        String archetype,
+        ImmutableMap<String, String> answers,
+        String config,
+        ImmutableList<String> errors) {
+      this(archetype, answers, config, errors, null);
+    }
+  }
 
   /**
    * Whether the errors can be fixed without the user.

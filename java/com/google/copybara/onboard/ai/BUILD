@@ -56,5 +56,6 @@ java_library(
         "//java/com/google/copybara/exception",
         "//third_party:guava",
         "//third_party:jcommander",
+        "//third_party:jsr305",
     ],
 )

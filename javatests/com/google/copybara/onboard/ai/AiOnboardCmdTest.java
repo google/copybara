@@ -361,7 +361,42 @@ public final class AiOnboardCmdTest {
     // Includes the errors the loader only prints, like Starlark syntax errors.
     assertThat(String.join("\n", request.errors()))
         .contains("name 'unknown_function' is not defined");
+    assertThat(request.repoContext()).isNull();
     console.assertThat().onceInLog(MessageType.INFO, "Wrote a valid config to .*");
+  }
+
+  @Test
+  public void repoContextIsSentToRepair() throws Exception {
+    FakeRepairPolicy policy = new FakeRepairPolicy().fixable().repairWith(CONFIG);
+    cmd = new AiOnboardCmd(new ConfigValidator() {}, configLoaderProvider());
+    optionsBuilder.aiOnboard =
+        new AiOnboardOptions() {
+          @Override
+          public LlmClient getLlmClient() {
+            return llmClient;
+          }
+
+          @Override
+          public String getArchetype() {
+            return ARCHETYPE;
+          }
+
+          @Override
+          public Optional<RepairPolicy> getRepairPolicy() {
+            return Optional.of(policy);
+          }
+
+          @Override
+          public Optional<String> getRepoContext(ImmutableMap<String, String> answers) {
+            return Optional.of("src/\n  main.py");
+          }
+        };
+    answerSurvey();
+    llmClient.respondWith(INVALID_CONFIG);
+
+    assertThat(run()).isEqualTo(ExitCode.SUCCESS);
+
+    assertThat(policy.requests.get(0).repoContext()).isEqualTo("src/\n  main.py");
   }
 
   @Test
