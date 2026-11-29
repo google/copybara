@@ -476,6 +476,23 @@ public final class AiOnboardCmdTest {
   }
 
   @Test
+  public void defaultAllowsTwoRepairAttempts() throws Exception {
+    FakeRepairPolicy policy =
+        new FakeRepairPolicy()
+            .fixable()
+            .repairWith("core.workflow(name = \"default\", origin = other_unknown())\n")
+            .repairWith(CONFIG);
+    useRepairPolicy(policy, new AiOnboardOptions().maxRepairAttempts);
+    answerSurvey();
+    llmClient.respondWith(INVALID_CONFIG);
+
+    assertThat(run()).isEqualTo(ExitCode.SUCCESS);
+
+    assertThat(policy.repairCalls).isEqualTo(2);
+    assertThat(readOutput(AiOnboardCmd.DEFAULT_OUTPUT_FILE)).isEqualTo(CONFIG);
+  }
+
+  @Test
   public void negativeAttempts_fails() {
     useRepairPolicy(new FakeRepairPolicy(), -1);
 

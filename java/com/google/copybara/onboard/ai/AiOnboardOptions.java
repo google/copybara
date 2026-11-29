@@ -32,7 +32,7 @@ public class AiOnboardOptions implements Option {
       description =
           "How many times ai_onboard may ask the model to fix a generated config that fails"
               + " validation. 0 disables repair.")
-  public int maxRepairAttempts = 1;
+  public int maxRepairAttempts = 2;
 
   /**
    * Returns the model backend used to generate configs. Environments that provide a backend
