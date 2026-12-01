@@ -216,18 +216,18 @@ public class GetFilteredCheckRunsResponse {
 
   /** GitHub App metadata nested in check suite. */
   public static class AppDetails {
-    private final Integer databaseId;
+    private final Long databaseId;
     private final String name;
     private final String slug;
 
     public AppDetails(Map<?, ?> map) {
       Number dbId = (Number) map.get("databaseId");
-      this.databaseId = dbId != null ? dbId.intValue() : null;
+      this.databaseId = dbId != null ? dbId.longValue() : null;
       this.name = (String) map.get("name");
       this.slug = (String) map.get("slug");
     }
 
-    public Integer getDatabaseId() {
+    public Long getDatabaseId() {
       return databaseId;
     }
 

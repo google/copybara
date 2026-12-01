@@ -379,7 +379,7 @@ public class GitHubGraphQLApi {
       }
       if (runNode.getCheckSuite().getApp() != null) {
         GetFilteredCheckRunsResponse.AppDetails app = runNode.getCheckSuite().getApp();
-        int appId = app.getDatabaseId() != null ? app.getDatabaseId() : 0;
+        long appId = app.getDatabaseId() != null ? app.getDatabaseId() : 0;
         apiApp = new GitHubApp(appId, app.getSlug(), app.getName());
       }
     }

@@ -400,6 +400,45 @@ public class GitHubEndpointTest {
   }
 
   @Test
+  public void testGetCheckRuns_longAppId() throws Exception {
+    gitUtil.mockApi(
+        eq("GET"),
+        contains("commits/e597746de9c1704e648ddc3ffa0d2096b146d611/check-runs"),
+        mockResponse(
+            """
+            {
+              "total_count": 1,
+              "check_runs": [
+                {
+                  "id": 4,
+                  "details_url": "https://example.com",
+                  "status": "completed",
+                  "conclusion": "neutral",
+                  "name": "mighty_readme",
+                  "output": {
+                    "title": "Mighty Readme report",
+                    "summary": "test_summary",
+                    "text": "test_text"
+                  },
+                  "app": {
+                    "id": 3000000000,
+                    "slug": "octoapp",
+                    "name": "Octocat App"
+                  }
+                }
+              ]
+            }\
+            """));
+    runFeedback(
+        ImmutableList.<String>builder()
+            .add(
+                "res ="
+                    + " ctx.destination.get_check_runs(sha='e597746de9c1704e648ddc3ffa0d2096b146d611')[0]")
+            .addAll(checkFieldStarLark("res", "app.id", "3000000000"))
+            .build());
+  }
+
+  @Test
   public void testGetCombinedStatus_notFound() throws Exception {
     gitUtil.mockApi(
         eq("GET"),

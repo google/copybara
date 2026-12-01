@@ -19,6 +19,7 @@ package com.google.copybara.git.github.api.testing;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.copybara.testing.git.GitTestUtil.createValidator;
 import static com.google.copybara.testing.git.GitTestUtil.getResource;
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.base.Ticker;
 import com.google.common.collect.ImmutableList;
@@ -39,6 +40,7 @@ import com.google.copybara.profiler.Profiler;
 import com.google.copybara.testing.git.GitTestUtil.JsonValidator;
 import java.util.Objects;
 import java.util.function.Predicate;
+import net.starlark.java.eval.StarlarkInt;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.junit.MockitoJUnit;
@@ -179,5 +181,62 @@ public abstract class AbstractGitHubGraphQLApiTest {
                 new GitHubApp(1, "github-actions", "GitHub Actions"),
                 null,
                 ImmutableList.of(new CheckRun.PullRequest(1234))));
+  }
+
+  @Test
+  public void testGetCheckRuns_longAppId() throws Exception {
+    String responseJson =
+        """
+        {
+          "data": {
+            "repository": {
+              "object": {
+                "associatedPullRequests": {
+                  "nodes": [{"number": 1234}]
+                },
+                "checkSuites": {
+                  "nodes": [
+                    {
+                      "id": "CS_123",
+                      "filter_0": {
+                        "nodes": [
+                          {
+                            "id": "CR_123",
+                            "name": "cla/google",
+                            "status": "COMPLETED",
+                            "conclusion": "SUCCESS",
+                            "detailsUrl": "https://ci.example.com/cla",
+                            "checkSuite": {
+                              "commit": {"oid": "123456"},
+                              "app": {
+                                "databaseId": 3000000000,
+                                "name": "GitHub Actions",
+                                "slug": "github-actions"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  }
+                }
+              }
+            }
+          }
+        }
+        """;
+    trainMockPost((r) -> true, responseJson.getBytes(UTF_8));
+
+    ImmutableList<CheckRun> checkRuns =
+        api.getCheckRunsByNameFilter("google", "copybara", "123456", ImmutableSet.of("cla/google"));
+
+    CheckRun checkRun = Iterables.getOnlyElement(checkRuns);
+    assertThat(checkRun.getApp())
+        .isEqualTo(new GitHubApp(3000000000L, "github-actions", "GitHub Actions"));
+    assertThat(checkRun.getApp().getId()).isEqualTo(StarlarkInt.of(3000000000L));
   }
 }

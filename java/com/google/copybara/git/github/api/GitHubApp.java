@@ -22,6 +22,7 @@ import java.util.Objects;
 import javax.annotation.Nullable;
 import net.starlark.java.annot.StarlarkBuiltin;
 import net.starlark.java.annot.StarlarkMethod;
+import net.starlark.java.eval.StarlarkInt;
 import net.starlark.java.eval.StarlarkValue;
 
 /** Represents a GitHub App detail. https://developer.github.com/v3/apps/#response */
@@ -30,7 +31,7 @@ import net.starlark.java.eval.StarlarkValue;
     doc = "Detail about a GitHub App.")
 public class GitHubApp implements StarlarkValue {
 
-  @Key private int id;
+  @Key private long id;
 
   @Key private String slug;
 
@@ -38,15 +39,15 @@ public class GitHubApp implements StarlarkValue {
 
   public GitHubApp() {}
 
-  public GitHubApp(int id, String slug, String name) {
+  public GitHubApp(long id, String slug, String name) {
     this.id = id;
     this.slug = slug;
     this.name = name;
   }
 
   @StarlarkMethod(name = "id", doc = "The GitHub App's Id", structField = true)
-  public int getId() {
-    return id;
+  public StarlarkInt getId() {
+    return StarlarkInt.of(id);
   }
 
   @StarlarkMethod(

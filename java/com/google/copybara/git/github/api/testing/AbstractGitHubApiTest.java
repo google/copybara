@@ -613,9 +613,41 @@ public abstract class AbstractGitHubApiTest {
     assertThat(checkRuns.get(0).getStatus()).isEqualTo("completed");
     assertThat(checkRuns.get(0).getConclusion()).isEqualTo("neutral");
     assertThat(checkRuns.get(0).getDetailUrl()).isEqualTo("https://example.com");
-    assertThat(checkRuns.get(0).getApp().getId()).isEqualTo(1);
+    assertThat(checkRuns.get(0).getApp().getId()).isEqualTo(StarlarkInt.of(1));
     assertThat(checkRuns.get(0).getApp().getName()).isEqualTo("Octocat App");
     assertThat(checkRuns.get(0).getApp().getSlug()).isEqualTo("octoapp");
+  }
+
+  @Test
+  public void test_getCheckRuns_longAppId() throws Exception {
+    String json =
+        """
+        {
+          "total_count": 1,
+          "check_runs": [
+            {
+              "id": 4,
+              "head_sha": "ce587453ced02b1526dfb4cb910479d431683101",
+              "details_url": "https://example.com",
+              "status": "completed",
+              "conclusion": "neutral",
+              "name": "mighty_readme",
+              "app": {
+                "id": 3000000000,
+                "slug": "octoapp",
+                "name": "Octocat App"
+              }
+            }
+          ]
+        }
+        """;
+    trainMockGet(
+        "/repos/example/project/commits/12345/check-runs?per_page=100", json.getBytes(UTF_8));
+
+    ImmutableList<CheckRun> checkRuns = api.getCheckRuns("example/project", "12345");
+
+    assertThat(checkRuns).hasSize(1);
+    assertThat(checkRuns.get(0).getApp().getId()).isEqualTo(StarlarkInt.of(3000000000L));
   }
 
   @Test
@@ -693,9 +725,39 @@ public abstract class AbstractGitHubApiTest {
     assertThat(checkSuites.get(0).getStatus()).isEqualTo("completed");
     assertThat(checkSuites.get(0).getConclusion()).isEqualTo("neutral");
     assertThat(checkSuites.get(0).getId()).isEqualTo(StarlarkInt.of(5));
-    assertThat(checkSuites.get(0).getApp().getId()).isEqualTo(1);
+    assertThat(checkSuites.get(0).getApp().getId()).isEqualTo(StarlarkInt.of(1));
     assertThat(checkSuites.get(0).getApp().getName()).isEqualTo("Octocat App");
     assertThat(checkSuites.get(0).getApp().getSlug()).isEqualTo("octoapp");
+  }
+
+  @Test
+  public void test_getCheckSuites_longAppId() throws Exception {
+    String json =
+        """
+        {
+          "total_count": 1,
+          "check_suites": [
+            {
+              "id": 5,
+              "head_sha": "d6fde92930d4715a2b49857d24b940956b26d2d3",
+              "status": "completed",
+              "conclusion": "neutral",
+              "app": {
+                "id": 3000000000,
+                "slug": "octoapp",
+                "name": "Octocat App"
+              }
+            }
+          ]
+        }
+        """;
+    trainMockGet(
+        "/repos/example/project/commits/12345/check-suites?per_page=100", json.getBytes(UTF_8));
+
+    ImmutableList<CheckSuite> checkSuites = api.getCheckSuites("example/project", "12345");
+
+    assertThat(checkSuites).hasSize(1);
+    assertThat(checkSuites.get(0).getApp().getId()).isEqualTo(StarlarkInt.of(3000000000L));
   }
 
   @Test
