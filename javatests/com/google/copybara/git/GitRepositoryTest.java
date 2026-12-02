@@ -704,6 +704,40 @@ public class GitRepositoryTest {
   }
 
   @Test
+  public void testPagination_batchFeatureWithLimit() throws Exception {
+    for (int i = 0; i < 5; i++) {
+      singleFileCommit("main_" + i, "foo.txt", "foo_" + i);
+    }
+    ImmutableList<GitLogEntry> singlePage =
+        repository.log(defaultBranch).firstParent(false).withLimit(5).run();
+    ImmutableList<GitLogEntry> paged =
+        repository.log(defaultBranch).firstParent(false).withLimit(5).withBatchSize(2).run();
+
+    assertThat(paged).hasSize(5);
+    assertThat(paged.toString()).isEqualTo(singlePage.toString());
+  }
+
+  @Test
+  public void testPagination_batchFeatureWithSkipAndLimit() throws Exception {
+    for (int i = 0; i < 6; i++) {
+      singleFileCommit("main_" + i, "foo.txt", "foo_" + i);
+    }
+    ImmutableList<GitLogEntry> singlePage =
+        repository.log(defaultBranch).firstParent(false).withSkip(2).withLimit(4).run();
+    ImmutableList<GitLogEntry> paged =
+        repository
+            .log(defaultBranch)
+            .firstParent(false)
+            .withSkip(2)
+            .withLimit(4)
+            .withBatchSize(2)
+            .run();
+
+    assertThat(paged).hasSize(4);
+    assertThat(paged.toString()).isEqualTo(singlePage.toString());
+  }
+
+  @Test
   public void testPagination_batchFeatureMergeCommit() throws Exception {
     createGraphOfCommits();
     ImmutableList<GitLogEntry> singlePage = repository.log(defaultBranch)
@@ -718,6 +752,42 @@ public class GitRepositoryTest {
         .withBatchSize(3)
         .run();
 
+    assertThat(paged.toString()).isEqualTo(singlePage.toString());
+  }
+
+  @Test
+  public void testPagination_batchFeatureMergeCommitWithSkipAndLimit() throws Exception {
+    singleFileCommit("base", "foo.txt", "base");
+    repository.simpleCommand("checkout", "-b", "feature");
+    singleFileCommit("feature_1", "feature.txt", "feature_1");
+    repository.forceCheckout(defaultBranch);
+    singleFileCommit("main_1", "foo.txt", "main_1");
+    singleFileCommit("main_2", "foo.txt", "main_2");
+    repository.simpleCommand("merge", "feature");
+    singleFileCommit("main_3", "foo.txt", "main_3");
+
+    ImmutableList<GitLogEntry> singlePage =
+        repository
+            .log(defaultBranch)
+            .includeFiles(true)
+            .includeMergeDiff(true)
+            .firstParent(false)
+            .withSkip(1)
+            .withLimit(4)
+            .run();
+    ImmutableList<GitLogEntry> paged =
+        repository
+            .log(defaultBranch)
+            .includeFiles(true)
+            .includeMergeDiff(true)
+            .firstParent(false)
+            .withSkip(1)
+            .withLimit(4)
+            .withBatchSize(2)
+            .run();
+
+    assertThat(paged).hasSize(5);
+    assertThat(paged.stream().map(e -> e.commit().getHash()).distinct().count()).isEqualTo(4);
     assertThat(paged.toString()).isEqualTo(singlePage.toString());
   }
 

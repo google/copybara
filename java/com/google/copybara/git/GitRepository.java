@@ -3080,10 +3080,10 @@ public class GitRepository {
         if (batchSize > 0) {
           // Merge commit shows multiple entries when using -m and --name-only but first parent is
           // disabled. Each entry represents the parent file changes.
-          batchSkip =
-              (int)
-                  (batchSkip + batchRes.stream().map(e -> e.commit().getHash()).distinct().count());
-          overallLimit -= batchSkip;
+          int batchCount =
+              (int) batchRes.stream().map(e -> e.commit().getHash()).distinct().count();
+          batchSkip += batchCount;
+          overallLimit -= batchCount;
         }
         res.addAll(batchRes);
       } while (batchSize > 0 && (limit == 0 || overallLimit > 0) && !batchRes.isEmpty());
