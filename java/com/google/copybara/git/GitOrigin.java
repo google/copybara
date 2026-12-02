@@ -22,6 +22,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.copybara.Origin.Reader.ChangesResponse.noChanges;
 import static com.google.copybara.exception.ValidationException.checkCondition;
 import static com.google.copybara.git.GitModule.PRIMARY_BRANCHES;
+import static com.google.copybara.git.GitRevision.COMPLETE_GIT_HASH_PATTERN;
 import static com.google.copybara.util.Glob.affectsRoots;
 
 import com.google.common.annotations.VisibleForTesting;
@@ -58,6 +59,7 @@ import com.google.copybara.util.InsideGitDirException;
 import com.google.copybara.util.console.Console;
 import com.google.copybara.version.VersionSelector;
 import com.google.copybara.version.VersionSelector.SearchPattern;
+import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -78,9 +80,6 @@ public class GitOrigin implements Origin<GitRevision> {
 
   private static final ImmutableSet<String> REF_PREFIXES =
       ImmutableSet.of("refs/heads/", "refs/tags/");
-
-  /** Supported hex lengths for Git commit hashes: 40 character SHA-1 and 64 character SHA-256. */
-  private static final ImmutableSet<Integer> SUPPORTED_HASH_LENGTHS = ImmutableSet.of(40, 64);
 
   private static final int MAX_SPECIFIC_ROOTS = 100;
 
@@ -277,15 +276,14 @@ public class GitOrigin implements Origin<GitRevision> {
       ref = reference;
     }
 
-    if (gitOriginOptions.getLastRevisionMap().containsKey(ref)) {
-      String newRef = gitOriginOptions.getLastRevisionMap().get(ref);
-      generalOptions
-          .console()
-          .infoFmt("Mapping baseline revision from %s to %s via --last-rev-map", ref, newRef);
-      ref = newRef;
+    String mappedHash = gitOriginOptions.getLastRevisionMap().get(ref);
+    if (mappedHash == null) {
+      return resolveStringRef(ref);
     }
-
-    return resolveStringRef(ref);
+    generalOptions
+        .console()
+        .infoFmt("Mapping baseline revision from %s to %s via --last-rev-map", ref, mappedHash);
+    return checkMappedRevision(mappedHash, resolveStringRef(mappedHash));
   }
 
   @Override
@@ -360,12 +358,12 @@ public class GitOrigin implements Origin<GitRevision> {
   @Override
   public GitRevision resolveLastRev(String ref) throws RepoException, ValidationException {
     validateLastRevisionMap();
-    if (gitOriginOptions.getLastRevisionMap().containsKey(ref)) {
-      String newRef = gitOriginOptions.getLastRevisionMap().get(ref);
+    String mappedHash = gitOriginOptions.getLastRevisionMap().get(ref);
+    if (mappedHash != null) {
       generalOptions
           .console()
-          .infoFmt("Mapping baseline revision from %s to %s via --last-rev-map", ref, newRef);
-      ref = newRef;
+          .infoFmt("Mapping baseline revision from %s to %s via --last-rev-map", ref, mappedHash);
+      return checkMappedRevision(mappedHash, resolveStringRef(mappedHash));
     }
     if (gitOriginOptions.useGitFuzzyLastRev()) {
       FuzzyClosestVersionSelector selector = new FuzzyClosestVersionSelector();
@@ -390,18 +388,34 @@ public class GitOrigin implements Origin<GitRevision> {
     }
 
     for (Map.Entry<String, String> hashes : gitOriginOptions.getLastRevisionMap().entrySet()) {
-      int oldHashLength = hashes.getKey().length();
-      int newHashLength = hashes.getValue().length();
-      if (oldHashLength == newHashLength
-          || !SUPPORTED_HASH_LENGTHS.contains(oldHashLength)
-          || !SUPPORTED_HASH_LENGTHS.contains(newHashLength)) {
-        throw new ValidationException(
-            String.format(
-                "--last-rev-map must map between different supported hash lengths (got %d vs %d;"
-                    + " supported: %s).",
-                oldHashLength, newHashLength, SUPPORTED_HASH_LENGTHS));
-      }
+      String oldHash = hashes.getKey();
+      String newHash = hashes.getValue();
+      // Only full lowercase hashes are accepted, so a value can't be a URL or a ref name.
+      checkCondition(
+          COMPLETE_GIT_HASH_PATTERN.matcher(oldHash).matches()
+              && COMPLETE_GIT_HASH_PATTERN.matcher(newHash).matches()
+              && oldHash.length() != newHash.length(),
+          "--last-rev-map must map a full SHA-1 hash to a full SHA-256 hash or vice versa (got"
+              + " '%s:%s').",
+          oldHash,
+          newHash);
     }
+  }
+
+  /**
+   * Checks that a {@code --last-rev-map} target resolved to exactly that commit. This rejects
+   * values that git resolved as something else (e.g. a ref with a hash-like name).
+   */
+  @CanIgnoreReturnValue
+  private static GitRevision checkMappedRevision(String mappedHash, GitRevision revision)
+      throws ValidationException {
+    checkCondition(
+        revision.getHash().equals(mappedHash),
+        "--last-rev-map target %s resolved to commit %s. It must be a commit hash in the origin"
+            + " repository.",
+        mappedHash,
+        revision.getHash());
+    return revision;
   }
 
   @Override

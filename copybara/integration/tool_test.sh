@@ -1442,7 +1442,7 @@ EOF
 
   # Validation exception
   copybara_with_exit_code $CONFIGURATION_ERROR copy.bara.sky default --last-rev-map="${fake_sha1}:${fake_sha1}"
-  expect_log "must map between different supported hash lengths"
+  expect_log "must map a full SHA-1 hash to a full SHA-256 hash or vice versa"
 }
 
 function test_last_rev_map_transition() {

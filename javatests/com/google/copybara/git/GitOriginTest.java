@@ -2371,7 +2371,88 @@ public class GitOriginTest {
 
     ValidationException e =
         assertThrows(ValidationException.class, () -> origin().resolveLastRev("HEAD"));
-    assertThat(e).hasMessageThat().contains("must map between different supported hash lengths");
+    assertThat(e)
+        .hasMessageThat()
+        .contains("must map a full SHA-1 hash to a full SHA-256 hash or vice versa");
+  }
+
+  @Test
+  public void lastRevisionMap_hexWithUnsupportedLength() throws Exception {
+    // Valid hex, but 41 and 63 characters long.
+    options.gitOrigin.lastRevisionMap =
+        ImmutableMap.of(
+            "99ab4b1306bd3ca616ce78de796f2b86ac7c92650",
+            "703a58eebcfb2e5ef46e8cb4ca9399df2196fbde9c325603ed61ce7b848bb24");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> origin().resolveLastRev("HEAD"));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("must map a full SHA-1 hash to a full SHA-256 hash or vice versa");
+  }
+
+  @Test
+  public void lastRevisionMap_sameLength() throws Exception {
+    options.gitOrigin.lastRevisionMap =
+        ImmutableMap.of(
+            "99ab4b1306bd3ca616ce78de796f2b86ac7c9265", "4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> origin().resolveLastRev("HEAD"));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("must map a full SHA-1 hash to a full SHA-256 hash or vice versa");
+  }
+
+  @Test
+  public void lastRevisionMap_urlValueRejected() throws Exception {
+    String oldHash = "99ab4b1306bd3ca616ce78de796f2b86ac7c9265";
+    // 64 characters long, like a SHA-256 hash.
+    String urlValue = "https://example.com/some/other/repository/that/is/64/chars/long1";
+    options.gitOrigin.lastRevisionMap = ImmutableMap.of(oldHash, urlValue);
+    GitOrigin gitOrigin = origin();
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> gitOrigin.resolveLastRev(oldHash));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("must map a full SHA-1 hash to a full SHA-256 hash or vice versa");
+    e = assertThrows(ValidationException.class, () -> gitOrigin.resolve(oldHash));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("must map a full SHA-1 hash to a full SHA-256 hash or vice versa");
+  }
+
+  @Test
+  public void lastRevisionMap_nonHexValueRejected() throws Exception {
+    String oldHash = "99ab4b1306bd3ca616ce78de796f2b86ac7c9265";
+    String upperCaseHash = "703A58EEBCFB2E5EF46E8CB4CA9399DF2196FBDE9C325603ED61CE7B848BB248";
+    options.gitOrigin.lastRevisionMap = ImmutableMap.of(oldHash, upperCaseHash);
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> origin().resolveLastRev(oldHash));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("must map a full SHA-1 hash to a full SHA-256 hash or vice versa");
+  }
+
+  @Test
+  public void lastRevisionMap_valueResolvingToDifferentCommitRejected() throws Exception {
+    // A branch whose name looks like a hash of the other format resolves to a commit with another
+    // hash. Git reads a hash-like name of the repo's own format as an object ID instead.
+    String sha1 = "99ab4b1306bd3ca616ce78de796f2b86ac7c9265";
+    String sha256 = "703a58eebcfb2e5ef46e8cb4ca9399df2196fbde9c325603ed61ce7b848bb248";
+    String oldHash = repoFormat == GitHashAlgorithm.SHA1 ? sha1 : sha256;
+    String branchName = repoFormat == GitHashAlgorithm.SHA1 ? sha256 : sha1;
+    git("branch", branchName);
+    options.gitOrigin.lastRevisionMap = ImmutableMap.of(oldHash, branchName);
+    GitOrigin gitOrigin = origin();
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> gitOrigin.resolveLastRev(oldHash));
+    assertThat(e).hasMessageThat().contains("It must be a commit hash in the origin repository");
+    e = assertThrows(ValidationException.class, () -> gitOrigin.resolve(oldHash));
+    assertThat(e).hasMessageThat().contains("It must be a commit hash in the origin repository");
   }
 
   @Test
