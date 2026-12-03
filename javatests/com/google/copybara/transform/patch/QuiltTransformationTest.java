@@ -244,15 +244,13 @@ public final class QuiltTransformationTest {
   }
 
   @Test
-  public void transformationWarnsAndReplacesDestinationPatches() throws Exception {
+  public void transformationExistingPatchesDirThrowsValidationException() throws Exception {
     Files.write(checkoutDir.resolve("file1.txt"), "new line\n\nline1\nfoo\nline3".getBytes(UTF_8));
     Files.write(checkoutDir.resolve("file2.txt"), "bar\n".getBytes(UTF_8));
 
     Path patchesDir = checkoutDir.resolve("patches");
     Files.createDirectories(patchesDir);
     Files.write(patchesDir.resolve("series"), "stale_series".getBytes(UTF_8));
-    Files.write(patchesDir.resolve("stale.patch"), "stale_content".getBytes(UTF_8));
-    Files.write(patchesDir.resolve("diff.patch"), "old_diff_content".getBytes(UTF_8));
 
     QuiltTransformation transform =
         new QuiltTransformation(
@@ -264,31 +262,147 @@ public final class QuiltTransformationTest {
             Location.BUILTIN,
             "patches",
             /* stripHunkHeaders= */ false);
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> transform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(e).hasMessageThat().contains("Destination already has a 'patches' directory");
+  }
+
+  @Test
+  public void transformationExistingPatchesPathThrowsValidationException() throws Exception {
+    Files.write(checkoutDir.resolve("file1.txt"), "line1\nfoo\nline3".getBytes(UTF_8));
+    Files.write(checkoutDir.resolve("file2.txt"), "bar\n".getBytes(UTF_8));
+    Files.createSymbolicLink(checkoutDir.resolve("patches"), checkoutDir.resolve("missing_target"));
+
+    QuiltTransformation transform =
+        new QuiltTransformation(
+            Optional.of(seriesFile),
+            ImmutableList.of(patchFile),
+            patchingOptions,
+            /* reverse= */ false,
+            /* directory= */ "",
+            Location.BUILTIN,
+            "patches",
+            /* stripHunkHeaders= */ false);
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> transform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(e).hasMessageThat().contains("Destination already has a 'patches' directory");
+  }
+
+  @Test
+  public void transformationExistingPcPathThrowsValidationException() throws Exception {
+    Files.write(checkoutDir.resolve("file1.txt"), "line1\nfoo\nline3".getBytes(UTF_8));
+    Files.write(checkoutDir.resolve("file2.txt"), "bar\n".getBytes(UTF_8));
+    Path target = Files.createTempDirectory("existing_target");
+    Files.createSymbolicLink(checkoutDir.resolve(".pc"), target);
+
+    QuiltTransformation transform =
+        new QuiltTransformation(
+            Optional.of(seriesFile),
+            ImmutableList.of(patchFile),
+            patchingOptions,
+            /* reverse= */ false,
+            /* directory= */ "",
+            Location.BUILTIN,
+            "patches",
+            /* stripHunkHeaders= */ false);
+
+    ValidationException liveTargetError =
+        assertThrows(
+            ValidationException.class,
+            () -> transform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(liveTargetError)
+        .hasMessageThat()
+        .contains("Destination already has a '.pc' directory");
+    assertThat(liveTargetError).hasMessageThat().doesNotContain(target.toString());
+
+    Files.delete(checkoutDir.resolve("patches"));
+    Files.delete(checkoutDir.resolve(".pc"));
+    Files.createSymbolicLink(checkoutDir.resolve(".pc"), checkoutDir.resolve("missing_target"));
+
+    ValidationException missingTargetError =
+        assertThrows(
+            ValidationException.class,
+            () -> transform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(missingTargetError)
+        .hasMessageThat()
+        .contains("Destination already has a '.pc' directory");
+  }
+
+  @Test
+  public void transformationPreservesUnrelatedRootSeriesFile() throws Exception {
+    Files.write(checkoutDir.resolve("file1.txt"), "line1\nfoo\nline3".getBytes(UTF_8));
+    Files.write(checkoutDir.resolve("file2.txt"), "bar\n".getBytes(UTF_8));
+    Files.write(checkoutDir.resolve("series"), "unrelated.patch\n".getBytes(UTF_8));
+
+    QuiltTransformation transform =
+        new QuiltTransformation(
+            Optional.of(seriesFile),
+            ImmutableList.of(patchFile),
+            patchingOptions,
+            /* reverse= */ false,
+            /* directory= */ "",
+            Location.BUILTIN,
+            "patches",
+            /* stripHunkHeaders= */ false);
+
     transform.transform(TransformWorks.of(checkoutDir, "testmsg", console));
 
-    console
-        .assertThat()
-        .onceInLog(
-            com.google.copybara.util.console.Message.MessageType.WARNING,
-            ".*Destination already has a 'patches' directory.*");
+    assertThatPath(checkoutDir)
+        .containsFile("file1.txt", "line1\nbar\nline3")
+        .containsFile("file2.txt", "new bar\n")
+        .containsFile("series", "unrelated.patch\n")
+        .containsFile("patches/diff.patch", OLDDIFF)
+        .containsFile("patches/series", SERIES)
+        .containsNoMoreFiles();
+  }
 
-    // Verify that stale files are NOT deleted
-    assertThat(Files.exists(patchesDir.resolve("stale.patch"))).isTrue();
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("stale.patch")), UTF_8))
-        .isEqualTo("stale_content");
+  @Test
+  public void quiltApplyWithInvalidDirectoryThrowsValidationException() throws Exception {
+    Path outsideDir = Files.createTempDirectory("outside");
+    Files.createSymbolicLink(checkoutDir.resolve("sub"), outsideDir);
 
-    // Verify that new files are written
-    assertThat(Files.exists(patchesDir.resolve("series"))).isTrue();
-    String seriesContent = new String(Files.readAllBytes(patchesDir.resolve("series")), UTF_8);
-    assertThat(seriesContent).contains("diff.patch");
-    assertThat(seriesContent).doesNotContain("stale_series");
-    assertThat(seriesContent).isEqualTo(SERIES);
+    QuiltTransformation linkedTransform =
+        new QuiltTransformation(
+            Optional.of(seriesFile),
+            ImmutableList.of(patchFile),
+            patchingOptions,
+            /* reverse= */ false,
+            /* directory= */ "sub/dir",
+            Location.BUILTIN,
+            "patches",
+            /* stripHunkHeaders= */ false);
 
-    // Verify that diff.patch is replaced with a new version
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("diff.patch")), UTF_8))
-        .isNotEqualTo("old_diff_content");
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("diff.patch")), UTF_8))
-        .contains("file1.txt");
+    ValidationException linkError =
+        assertThrows(
+            ValidationException.class,
+            () -> linkedTransform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(linkError).hasMessageThat().contains("must not contain symbolic links");
+    assertThat(Files.exists(outsideDir.resolve("dir"))).isFalse();
+
+    QuiltTransformation parentEscapeTransform =
+        new QuiltTransformation(
+            Optional.of(seriesFile),
+            ImmutableList.of(patchFile),
+            patchingOptions,
+            /* reverse= */ false,
+            /* directory= */ "../outside",
+            Location.BUILTIN,
+            "patches",
+            /* stripHunkHeaders= */ false);
+
+    ValidationException escapeError =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                parentEscapeTransform.transform(
+                    TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(escapeError).hasMessageThat().contains("must be inside the checkout directory");
   }
 
   @Test
@@ -483,6 +597,7 @@ public final class QuiltTransformationTest {
     // strip that configuration from the environment before it invokes quilt.
     HashMap<String, String> environment = new HashMap<>(options.general.getEnvironment());
     environment.put("QUILT_PC", "/dev/null");
+    environment.put("QUILTRC", "/dev/null");
     options.setEnvironment(environment);
 
     transformation.transform(TransformWorks.of(checkoutDir, "testmsg", console));
@@ -688,7 +803,8 @@ public final class QuiltTransformationTest {
   }
 
   @Test
-  public void quiltApplyWithDirectoryWarnsAndReplacesDestinationPatches() throws Exception {
+  public void quiltApplyWithDirectoryExistingPatchesDirThrowsValidationException()
+      throws Exception {
     Path subdir = Files.createDirectories(checkoutDir.resolve("sub/dir"));
     Files.write(subdir.resolve("file1.txt"), "new line\n\nline1\nfoo\nline3".getBytes(UTF_8));
     Files.write(subdir.resolve("file2.txt"), "bar\n".getBytes(UTF_8));
@@ -696,8 +812,6 @@ public final class QuiltTransformationTest {
     Path patchesDir = subdir.resolve("patches");
     Files.createDirectories(patchesDir);
     Files.write(patchesDir.resolve("series"), "stale_series".getBytes(UTF_8));
-    Files.write(patchesDir.resolve("stale.patch"), "stale_content".getBytes(UTF_8));
-    Files.write(patchesDir.resolve("diff.patch"), "old_diff_content".getBytes(UTF_8));
 
     ImmutableMap<String, byte[]> configFiles =
         ImmutableMap.of(
@@ -716,43 +830,23 @@ public final class QuiltTransformationTest {
             Location.BUILTIN,
             "patches",
             /* stripHunkHeaders= */ false);
-    transform.transform(TransformWorks.of(checkoutDir, "testmsg", console));
 
-    console
-        .assertThat()
-        .onceInLog(
-            com.google.copybara.util.console.Message.MessageType.WARNING,
-            ".*Destination already has a 'patches' directory.*");
-
-    // Verify that stale files are NOT deleted
-    assertThat(Files.exists(patchesDir.resolve("stale.patch"))).isTrue();
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("stale.patch")), UTF_8))
-        .isEqualTo("stale_content");
-
-    // Verify that new files are written
-    assertThat(Files.exists(patchesDir.resolve("series"))).isTrue();
-    String seriesContent = new String(Files.readAllBytes(patchesDir.resolve("series")), UTF_8);
-    assertThat(seriesContent).contains("diff.patch");
-    assertThat(seriesContent).doesNotContain("stale_series");
-    assertThat(seriesContent).isEqualTo(SERIES);
-
-    // Verify that diff.patch is replaced with a new version
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("diff.patch")), UTF_8))
-        .isNotEqualTo("old_diff_content");
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("diff.patch")), UTF_8))
-        .contains("file1.txt");
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> transform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(e).hasMessageThat().contains("Destination already has a 'patches' directory");
   }
 
   @Test
-  public void transformationCustomPatchesDirWarnsAndReplacesDestinationPatches() throws Exception {
+  public void transformationCustomPatchesDirExistingDirThrowsValidationException()
+      throws Exception {
     Files.write(checkoutDir.resolve("file1.txt"), "new line\n\nline1\nfoo\nline3".getBytes(UTF_8));
     Files.write(checkoutDir.resolve("file2.txt"), "bar\n".getBytes(UTF_8));
 
     Path patchesDir = checkoutDir.resolve("_GOOGLE_PATCHES");
     Files.createDirectories(patchesDir);
     Files.write(patchesDir.resolve("series"), "stale_series".getBytes(UTF_8));
-    Files.write(patchesDir.resolve("stale.patch"), "stale_content".getBytes(UTF_8));
-    Files.write(patchesDir.resolve("diff.patch"), "old_diff_content".getBytes(UTF_8));
 
     ImmutableMap<String, byte[]> configFiles =
         ImmutableMap.of(
@@ -771,31 +865,14 @@ public final class QuiltTransformationTest {
             Location.BUILTIN,
             "_GOOGLE_PATCHES",
             /* stripHunkHeaders= */ false);
-    transform.transform(TransformWorks.of(checkoutDir, "testmsg", console));
 
-    console
-        .assertThat()
-        .onceInLog(
-            com.google.copybara.util.console.Message.MessageType.WARNING,
-            ".*Destination already has a '_GOOGLE_PATCHES' directory.*");
-
-    // Verify that stale files are NOT deleted
-    assertThat(Files.exists(patchesDir.resolve("stale.patch"))).isTrue();
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("stale.patch")), UTF_8))
-        .isEqualTo("stale_content");
-
-    // Verify that new files are written
-    assertThat(Files.exists(patchesDir.resolve("series"))).isTrue();
-    String seriesContent = new String(Files.readAllBytes(patchesDir.resolve("series")), UTF_8);
-    assertThat(seriesContent).contains("diff.patch");
-    assertThat(seriesContent).doesNotContain("stale_series");
-    assertThat(seriesContent).isEqualTo(SERIES);
-
-    // Verify that diff.patch is replaced with a new version
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("diff.patch")), UTF_8))
-        .isNotEqualTo("old_diff_content");
-    assertThat(new String(Files.readAllBytes(patchesDir.resolve("diff.patch")), UTF_8))
-        .contains("file1.txt");
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> transform.transform(TransformWorks.of(checkoutDir, "testmsg", console)));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("Destination already has a '_GOOGLE_PATCHES' directory");
   }
 
   @Test
@@ -884,32 +961,38 @@ public final class QuiltTransformationTest {
   @Test
   public void testQuiltApply_validSeries() throws Exception {
     QuiltTransformation r1 =
-        skylark.eval("r", "r = patch.quilt_apply(series = 'series', validation_level = 'NONE')");
-    assertThat(r1.getPatchesDirName()).isEqualTo(".");
+        skylark.eval(
+            "r", "r = patch.quilt_apply(series = 'foo/series', validation_level = 'NONE')");
+    assertThat(r1.getPatchesDirName()).isEqualTo("foo");
 
     QuiltTransformation r2 =
         skylark.eval(
-            "r", "r = patch.quilt_apply(series = 'foo/series', validation_level = 'NONE')");
-    assertThat(r2.getPatchesDirName()).isEqualTo("foo");
+            "r", "r = patch.quilt_apply(series = 'foo/bar/series', validation_level = 'NONE')");
+    assertThat(r2.getPatchesDirName()).isEqualTo("bar");
 
     QuiltTransformation r3 =
         skylark.eval(
-            "r", "r = patch.quilt_apply(series = 'foo/bar/series', validation_level = 'NONE')");
+            "r", "r = patch.quilt_apply(series = 'foo/foo/bar/series', validation_level = 'NONE')");
     assertThat(r3.getPatchesDirName()).isEqualTo("bar");
 
     QuiltTransformation r4 =
         skylark.eval(
-            "r", "r = patch.quilt_apply(series = 'foo/foo/bar/series', validation_level = 'NONE')");
-    assertThat(r4.getPatchesDirName()).isEqualTo("bar");
-
-    QuiltTransformation r5 =
-        skylark.eval("r", "r = patch.quilt_apply(series = '//series', validation_level = 'NONE')");
-    assertThat(r5.getPatchesDirName()).isEqualTo(".");
-
-    QuiltTransformation r6 =
-        skylark.eval(
             "r", "r = patch.quilt_apply(series = '//foo/bar/series', validation_level = 'NONE')");
-    assertThat(r6.getPatchesDirName()).isEqualTo("bar");
+    assertThat(r4.getPatchesDirName()).isEqualTo("bar");
+  }
+
+  @Test
+  public void testQuiltApply_seriesWithoutParentDirThrows() throws Exception {
+    skylark.evalFails(
+        "patch.quilt_apply(series = 'series', validation_level = 'NONE')",
+        "must be inside a subdirectory");
+  }
+
+  @Test
+  public void testQuiltApply_rootRelativeSeriesWithoutParentDirThrows() throws Exception {
+    skylark.evalFails(
+        "patch.quilt_apply(series = '//series', validation_level = 'NONE')",
+        "must be inside a subdirectory");
   }
 
   @Test

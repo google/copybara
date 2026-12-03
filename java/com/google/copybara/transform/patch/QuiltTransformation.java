@@ -31,13 +31,13 @@ import com.google.copybara.exception.CannotResolveLabel;
 import com.google.copybara.exception.ValidationException;
 import com.google.copybara.util.BadExitStatusWithOutputException;
 import com.google.copybara.util.FileUtil;
-import com.google.copybara.util.console.Console;
 import com.google.copybara.shell.Command;
 import com.google.copybara.shell.CommandException;
 import com.google.copybara.shell.ExecFailedException;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Map;
@@ -89,8 +89,10 @@ public final class QuiltTransformation implements Transformation {
       return TransformationStatus.success();
     }
 
-    Path quiltRunDir = work.getCheckoutDir().resolve(directory);
-    createPatchDirectory(quiltRunDir, work.getConsole());
+    Path checkoutDir = work.getCheckoutDir();
+    Path quiltRunDir = checkoutDir.resolve(directory);
+    validateQuiltRunDir(checkoutDir, quiltRunDir);
+    createPatchDirectory(checkoutDir, quiltRunDir);
 
     ImmutableList<ConfigFile> activePatchFiles =
         patchFiles.stream()
@@ -205,12 +207,47 @@ public final class QuiltTransformation implements Transformation {
     return builder.build();
   }
 
-  private void createPatchDirectory(Path quiltRunDir, Console console) throws IOException {
+  private void validateQuiltRunDir(Path checkoutDir, Path quiltRunDir)
+      throws IOException, ValidationException {
+    Path normalizedCheckoutDir = checkoutDir.toAbsolutePath().normalize();
+    Path normalizedRunDir = quiltRunDir.toAbsolutePath().normalize();
+    if (!normalizedRunDir.startsWith(normalizedCheckoutDir)) {
+      throw new ValidationException(
+          String.format("Quilt directory '%s' must be inside the checkout directory.", directory));
+    }
+    if (!normalizedRunDir.equals(normalizedCheckoutDir)) {
+      Path current = normalizedCheckoutDir;
+      for (Path part : normalizedCheckoutDir.relativize(normalizedRunDir)) {
+        current = current.resolve(part);
+        if (Files.isSymbolicLink(current)) {
+          throw new ValidationException(
+              String.format("Quilt directory '%s' must not contain symbolic links.", directory));
+        }
+      }
+      if (Files.exists(normalizedRunDir, LinkOption.NOFOLLOW_LINKS)
+          && !normalizedRunDir.toRealPath().startsWith(normalizedCheckoutDir.toRealPath())) {
+        throw new ValidationException(
+            String.format(
+                "Quilt directory '%s' must be inside the checkout directory.", directory));
+      }
+    }
+  }
+
+  private void createPatchDirectory(Path checkoutDir, Path quiltRunDir)
+      throws IOException, ValidationException {
     Path patchesDir = quiltRunDir.resolve(patchesDirName);
-    if (Files.exists(patchesDir)) {
-      console.warnFmt("Destination already has a '%s' directory. Replacing files.", patchesDirName);
+    if (Files.exists(patchesDir, LinkOption.NOFOLLOW_LINKS)) {
+      throw new ValidationException(
+          String.format(
+              "Destination already has a '%s' directory - was the quilt transform %s run twice?",
+              patchesDirName, location()));
     }
     Files.createDirectories(patchesDir);
+    if (!patchesDir.toRealPath().startsWith(checkoutDir.toRealPath())) {
+      throw new ValidationException(
+          String.format(
+              "Patches directory '%s' must be inside the checkout directory.", patchesDirName));
+    }
   }
 
   private void copySeriesFile(Path quiltRunDir) throws IOException {
@@ -228,6 +265,17 @@ public final class QuiltTransformation implements Transformation {
 
   private ImmutableMap<String, String> initializeQuilt(Path quiltRunDir, Map<String, String> env)
       throws ValidationException, IOException {
+    Path pcDir = quiltRunDir.resolve(".pc");
+    if (Files.exists(pcDir, LinkOption.NOFOLLOW_LINKS)) {
+      throw new ValidationException(
+          String.format(
+              "Destination already has a '.pc' directory - was the quilt transform %s run twice?",
+              location()));
+    }
+
+    Path seriesPath = quiltRunDir.resolve(patchesDirName).toRealPath().resolve("series");
+    Files.write(seriesPath, new byte[0]);
+
     // Creates quiltrc file and sets up QUILTRC environment variable.
     ImmutableMap.Builder<String, String> quiltOptionsBuilder =
         ImmutableMap.<String, String>builder()
@@ -237,43 +285,31 @@ public final class QuiltTransformation implements Transformation {
             .put("QUILT_DIFF_ARGS", "-p ab --no-index")
             .put("QUILT_REFRESH_ARGS", "-p ab --no-index")
             .put("QUILT_PATCHES_PREFIX", "yes")
-            .put("QUILT_PATCHES", patchesDirName);
+            .put("QUILT_PATCHES", patchesDirName)
+            .put("QUILT_SERIES", seriesPath.toString());
     if (!stripHunkHeaders) {
       quiltOptionsBuilder.put("QUILT_DIFF_OPTS", "--show-c-function");
     }
     ImmutableMap<String, String> quiltOptions = quiltOptionsBuilder.buildOrThrow();
-    // It overwrites any existing copybara.quiltrc file, which is OK because it is in the
-    // temporary directory and its content is always the same.
+    // Overwrites any existing copybara.quiltrc file in the temporary directory before each run.
     Path quilrcPath = options.getGeneralOptions().getDirFactory().getTmpRoot().resolve(
         "copybara.quiltrc");
     try (BufferedWriter wr = Files.newBufferedWriter(quilrcPath)) {
       for (Map.Entry<String, String> entry : quiltOptions.entrySet()) {
-        wr.append(String.format("%s=\"%s\"\n", entry.getKey(), entry.getValue()));
+        String escapedValue = entry.getValue().replace("'", "'\\''");
+        wr.append(String.format("%s='%s'\n", entry.getKey(), escapedValue));
       }
     }
 
     ImmutableMap.Builder<String, String> envBuilder = ImmutableMap.builder();
     // Don't pass user settings through to Quilt.
     for (Map.Entry<String, String> var : env.entrySet()) {
-      if (var.getKey().startsWith("QUILT_")) {
+      if (var.getKey().startsWith("QUILT_") || var.getKey().equals("QUILTRC")) {
         continue;
       }
       envBuilder.put(var);
     }
-    envBuilder.put("QUILTRC", quilrcPath.toRealPath().toString());
-
-    // Creates and checks for necessary directories.
-    Path pcDir = quiltRunDir.resolve(".pc");
-    if (Files.exists(pcDir)) {
-      try {
-        throw new ValidationException(
-            ".pc aready exists at " + pcDir.toAbsolutePath().toRealPath());
-      } catch (IOException e) {
-        throw new ValidationException(
-            String.format("Destination already has a '.pc' directory: %s", e.getMessage()));
-      }
-    }
-    return envBuilder.buildOrThrow();
+    return envBuilder.put("QUILTRC", quilrcPath.toRealPath().toString()).buildOrThrow();
   }
 
   private void importPatches(

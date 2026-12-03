@@ -217,8 +217,7 @@ public class PatchModule implements LabelsAwareModule, StarlarkValue {
           The series and patch files must be included in the destination_files glob in order to \
           get updated. The updated files end up in workingDirectory/`directory`/`patchesDirectory`.\
            `patchesDirectory` is the directory name from `series` in which the series file is \
-          placed. If a directory with the same name already exists in the output, a warning is \
-          logged and its content overridden.
+          placed. A directory with that name must not already exist in the output.
 
           Underneath, Copybara runs quilt in the `directory` parameter's location and then calls \
           `quilt import; quilt push; quilt refresh` for each patch file in the `series` file in \
@@ -240,10 +239,10 @@ public class PatchModule implements LabelsAwareModule, StarlarkValue {
                 components. Filesystem absolute paths (starting with a single `/`) are not \
                 supported.
 
-                Quilt's standard path is `patches/series`, but overriding Quilt's patches \
-                directory name is supported by specifying a different directory name here or no \
-                directory. A different name for the series file is currently not supported, so \
-                this parameter must end in `series`.\
+                Quilt's standard path is `patches/series`, and overriding Quilt's patches \
+                directory name is supported by specifying a different subdirectory name here. A \
+                different name for the series file is currently not supported, so this parameter \
+                must end in `series`.\
                 """),
         @Param(
             name = "directory",
@@ -355,12 +354,17 @@ public class PatchModule implements LabelsAwareModule, StarlarkValue {
 
     String relativeSeries = isAbsolute ? series.substring(2) : series;
     try {
+      Path seriesPath = Path.of(relativeSeries);
       checkCondition(
-          !relativeSeries.isEmpty()
-              && Path.of(relativeSeries).getFileName().toString().equals("series"),
+          !relativeSeries.isEmpty() && seriesPath.getFileName().toString().equals("series"),
           String.format(
               "Custom patch series file names besides `series` are not supported. "
                   + "Please update your series parameter %s to end in `series`.",
+              series));
+      checkCondition(
+          seriesPath.getParent() != null,
+          String.format(
+              "Series parameter %s must be inside a subdirectory (for example, `patches/series`).",
               series));
     } catch (InvalidPathException e) {
       throw new ValidationException("Series parameter must represent a filesystem path.", e);
@@ -387,10 +391,12 @@ public class PatchModule implements LabelsAwareModule, StarlarkValue {
     }
     String relativeSeries = isAbsolute ? series.substring(2) : series;
     Path parentFolder = Path.of(relativeSeries).getParent();
-    if (parentFolder != null) {
-      return parentFolder.getFileName().toString();
-    }
-    return ".";
+    checkCondition(
+        parentFolder != null,
+        String.format(
+            "Series parameter %s must be inside a subdirectory (for example, `patches/series`).",
+            series));
+    return parentFolder.getFileName().toString();
   }
 
   private Optional<ConfigFile> resolve(String path, ValidationLevel validationLevel)
