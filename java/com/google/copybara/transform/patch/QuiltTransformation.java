@@ -319,7 +319,8 @@ public final class QuiltTransformation implements Transformation {
     for (Path patch : patches) {
       Path targetPatch = quiltRunDir.resolve(patchesDirName).resolve(patch.getFileName());
       Files.deleteIfExists(targetPatch);
-      runQuiltCommand(quiltRunDir, env, verbose, "import", patch.toString());
+      // "--" stops quilt's getopt from parsing the patch path as an option.
+      runQuiltCommand(quiltRunDir, env, verbose, "import", "--", patch.toString());
       runQuiltCommand(quiltRunDir, env, verbose, "push");
       if (refresh) {
         runQuiltCommand(quiltRunDir, env, verbose, "refresh");
