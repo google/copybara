@@ -17,7 +17,6 @@
 package com.google.copybara.git;
 
 import static com.google.common.truth.Truth.assertThat;
-import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.eq;
 
 import com.google.common.collect.ImmutableList;
@@ -26,8 +25,6 @@ import com.google.common.collect.Iterables;
 import com.google.copybara.approval.ChangeWithApprovals;
 import com.google.copybara.approval.StatementPredicate;
 import com.google.copybara.authoring.Author;
-import com.google.copybara.exception.ValidationException;
-import com.google.copybara.git.github.util.GitHubHost;
 import com.google.copybara.revision.Change;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.testing.git.GitTestUtil;
@@ -63,7 +60,9 @@ public final class GitHubSecuritySettingsValidatorTest {
             .setEnvironment(GitTestUtil.getGitEnv().getEnvironment());
 
     Path credentialsFile = Files.createTempFile("credentials", "test");
-    Files.writeString(credentialsFile, "https://user:SECRET@github.com");
+    Files.writeString(
+        credentialsFile,
+        "https://user:SECRET@github.com\nhttps://user:SECRET@ghop.example.com\n");
     builder.git.credentialHelperStorePath = credentialsFile.toString();
     Path repoGitDir = Files.createTempDirectory("githubSecuritySettingsValidator-repoGitDir");
     gitRepository = GitRepository.newRepo(true, repoGitDir, GitTestUtil.getGitEnv()).init();
@@ -71,11 +70,14 @@ public final class GitHubSecuritySettingsValidatorTest {
     gitTestUtil.mockRemoteGitRepos();
   }
 
-  private GitHubSecuritySettingsValidator getUnitUnderTest(GitHubOptions options) {
-    GitHubHost githubHost = new GitHubHost("github.com");
+  private GitHubSecuritySettingsValidator getUnitUnderTest(
+      GitHubOptions options, String projectUrl) {
     return new GitHubSecuritySettingsValidator(
-        options.newGitHubApiSupplier(PROJECT_URL, null, null, githubHost),
-        console);
+        options.newGitHubApiSupplier(projectUrl, null, null), console);
+  }
+
+  private GitHubSecuritySettingsValidator getUnitUnderTest(GitHubOptions options) {
+    return getUnitUnderTest(options, PROJECT_URL);
   }
 
   @Test
@@ -152,8 +154,43 @@ public final class GitHubSecuritySettingsValidatorTest {
             "Copybara could not confirm that 2FA requirement is being enforced *");
   }
 
+  @Test
+  public void testGitHubSecuritySettingsValidator_withCustomHost() throws Exception {
+    String customHost = "ghop.example.com";
+    String customUrl = "https://" + customHost + "/" + PROJECT_ID;
+    gitTestUtil.mockApi(
+        eq("GET"),
+        eq("https://" + customHost + "/api/v3/orgs/google"),
+        GitTestUtil.mockResponse("{\"two_factor_requirement_enabled\":true}"));
+    GitHubSecuritySettingsValidator validator = getUnitUnderTest(builder.github, customUrl);
+    ImmutableList<ChangeWithApprovals> changes =
+        generateChangeListWithHost(
+            customHost,
+            PROJECT_ID,
+            ImmutableListMultimap.of(),
+            "3071d674373ab56d8a7f264d308b39b7773b9e44");
+
+    ImmutableList<ChangeWithApprovals> approvals =
+        validator.mapTwoFactorAuth(changes, ORGANIZATION);
+
+    assertThat(approvals).hasSize(changes.size());
+    assertThat(Iterables.getOnlyElement(approvals).getPredicates())
+        .containsExactly(
+            new StatementPredicate(
+                GitHubSecuritySettingsValidator.TWO_FACTOR_PREDICATE_TYPE,
+                "Whether the organization that the change originated from has two factor"
+                    + " authentication requirement enabled.",
+                customUrl));
+  }
+
   private ImmutableList<ChangeWithApprovals> generateChangeList(
       String project, ImmutableListMultimap<String, String> labels, String... shas)
+      throws Exception {
+    return generateChangeListWithHost("github.com", project, labels, shas);
+  }
+
+  private ImmutableList<ChangeWithApprovals> generateChangeListWithHost(
+      String host, String project, ImmutableListMultimap<String, String> labels, String... shas)
       throws Exception {
     ImmutableList.Builder<ChangeWithApprovals> changes = ImmutableList.builder();
     GitRepository gitRepositoryLocal = gitRepository;
@@ -165,7 +202,7 @@ public final class GitHubSecuritySettingsValidatorTest {
               "reviewRef_unused",
               "main",
               ImmutableListMultimap.of(),
-              String.format("https://github.com/%s", project));
+              String.format("https://%s/%s", host, project));
       Change<GitRevision> change =
           new Change<>(
               revision,

@@ -17,11 +17,15 @@
 package com.google.copybara.git;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
+import com.google.copybara.exception.ValidationException;
 import com.google.copybara.testing.OptionsBuilder;
+import com.google.copybara.util.console.testing.TestingConsole;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -57,5 +61,66 @@ public class GitHubOptionsTest {
 
     assertThat(repo).isNotNull();
     verify(gitOptions).cachedBareRepoForUrl("just_for_github_api", (String) null);
+  }
+
+  @Test
+  public void newGitHubApiSupplier_infersCustomHostFromUrl() throws Exception {
+    OptionsBuilder optionsBuilder = new OptionsBuilder().setOutputRootToTmpDir();
+    GitHubOptions options = spy(new GitHubOptions(optionsBuilder.general, optionsBuilder.git));
+    TestingConsole console = new TestingConsole();
+
+    var unused =
+        options
+            .newGitHubApiSupplier("https://ghop.example.com/my-org/my-repo", null, null)
+            .load(console);
+
+    verify(options)
+        .newGitHubRestApi(
+            eq("ghop.example.com"), eq("my-org/my-repo"), eq(null), eq(null), eq(console));
+  }
+
+  @Test
+  public void newGitHubGraphQlApiSupplier_infersCustomHostFromUrl() throws Exception {
+    OptionsBuilder optionsBuilder = new OptionsBuilder().setOutputRootToTmpDir();
+    GitHubOptions options = spy(new GitHubOptions(optionsBuilder.general, optionsBuilder.git));
+    TestingConsole console = new TestingConsole();
+
+    var unused =
+        options
+            .newGitHubGraphQlApiSupplier("https://ghop.example.com/my-org/my-repo", null, null)
+            .load(console);
+
+    verify(options)
+        .newGitHubGraphQLApi(
+            eq("ghop.example.com"), eq("my-org/my-repo"), eq(null), eq(null), eq(console));
+  }
+
+  @Test
+  public void newGitHubApiSupplier_invalidUrl_throwsValidationException() {
+    TestingConsole console = new TestingConsole();
+
+    ValidationException thrown =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                githubOptions
+                    .newGitHubApiSupplier("https://github.com/only-org", null, null)
+                    .load(console));
+
+    assertThat(thrown)
+        .hasMessageThat()
+        .contains("Cannot parse GitHub URL: https://github.com/only-org");
+  }
+
+  @Test
+  public void newGitHubApiSupplier_emptyUrl_throwsValidationException() {
+    TestingConsole console = new TestingConsole();
+
+    ValidationException thrown =
+        assertThrows(
+            ValidationException.class,
+            () -> githubOptions.newGitHubApiSupplier("", null, null).load(console));
+
+    assertThat(thrown).hasMessageThat().contains("Empty url");
   }
 }

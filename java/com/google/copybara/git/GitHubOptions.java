@@ -22,6 +22,7 @@ import com.google.api.client.http.HttpTransport;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Preconditions;
+import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.copybara.GeneralOptions;
 import com.google.copybara.LazyResourceLoader;
@@ -36,6 +37,7 @@ import com.google.copybara.git.github.api.GitHubApiTransportImpl;
 import com.google.copybara.git.github.api.GitHubApiTransportWithChecker;
 import com.google.copybara.git.github.api.GitHubGraphQLApi;
 import com.google.copybara.git.github.util.GitHubHost;
+import com.google.copybara.git.github.util.GitHubIdentifier;
 import com.google.copybara.jcommander.DurationConverter;
 import com.google.copybara.jcommander.GreaterThanZeroListValidator;
 import com.google.copybara.jcommander.SemicolonSeparatedListSplitter;
@@ -104,6 +106,16 @@ public class GitHubOptions implements Option {
     };
   }
 
+  /** Returns a lazy supplier of {@link GitHubApi} inferring the host from {@code url}. */
+  public LazyResourceLoader<GitHubApi> newGitHubApiSupplier(
+      String url, @Nullable Checker checker, @Nullable CredentialFileHandler credentials) {
+    return (console) -> {
+      GitHubIdentifier identifier = parseGitHubIdentifier(url);
+      return newGitHubRestApi(
+          identifier.getHostName(), identifier.getPath(), checker, credentials, console);
+    };
+  }
+
   /** Returns a lazy supplier of {@link GitHubGraphQLApi}. */
   public LazyResourceLoader<GitHubGraphQLApi> newGitHubGraphQLApiSupplier(
       String url,
@@ -114,6 +126,25 @@ public class GitHubOptions implements Option {
       String project = ghHost.getProjectNameFromUrl(url);
       return newGitHubGraphQLApi(ghHost.getHost(), project, checker, credentials, console);
     };
+  }
+
+  /** Returns a lazy supplier of {@link GitHubGraphQLApi} inferring the host from {@code url}. */
+  public LazyResourceLoader<GitHubGraphQLApi> newGitHubGraphQlApiSupplier(
+      String url, @Nullable Checker checker, @Nullable CredentialFileHandler credentials) {
+    return (console) -> {
+      GitHubIdentifier identifier = parseGitHubIdentifier(url);
+      return newGitHubGraphQLApi(
+          identifier.getHostName(), identifier.getPath(), checker, credentials, console);
+    };
+  }
+
+  static GitHubIdentifier parseGitHubIdentifier(String url) throws ValidationException {
+    ValidationException.checkCondition(!Strings.isNullOrEmpty(url), "Empty url");
+    try {
+      return GitHubIdentifier.create(url);
+    } catch (IllegalArgumentException e) {
+      throw new ValidationException("Cannot parse GitHub URL: " + url, e);
+    }
   }
 
   /**

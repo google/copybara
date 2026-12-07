@@ -86,7 +86,6 @@ public final class GitHubPostSubmitApprovalsProviderTest {
             gitHubOptions.newGitHubApiSupplier(PROJECT_URL, null, null, githubHost),
             gitHubOptions.newGitHubGraphQLApiSupplier(PROJECT_URL, null, null, githubHost),
             console,
-            githubHost,
             params));
   }
 

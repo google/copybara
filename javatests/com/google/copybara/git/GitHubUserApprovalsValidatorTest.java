@@ -27,7 +27,6 @@ import com.google.copybara.approval.ChangeWithApprovals;
 import com.google.copybara.approval.UserPredicate;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.git.github.api.GitHubGraphQLApi.GetCommitHistoryParams;
-import com.google.copybara.git.github.util.GitHubHost;
 import com.google.copybara.revision.Change;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.testing.git.GitTestUtil;
@@ -47,7 +46,6 @@ public final class GitHubUserApprovalsValidatorTest {
   private OptionsBuilder builder;
   private GitRepository gitRepository;
   private GitTestUtil gitTestUtil;
-  private GitHubHost githubHost;
   private GetCommitHistoryParams params;
   private static final String PROJECT_URL = "https://github.com/google/copybara";
   private static final String PROJECT_ID = "google/copybara";
@@ -55,7 +53,6 @@ public final class GitHubUserApprovalsValidatorTest {
 
   @Before
   public void setUp() throws Exception {
-    githubHost = new GitHubHost("github.com");
     params = new GetCommitHistoryParams(5, 5, 5);
     console = new TestingConsole();
     builder =
@@ -66,7 +63,9 @@ public final class GitHubUserApprovalsValidatorTest {
             .setEnvironment(GitTestUtil.getGitEnv().getEnvironment());
 
     Path credentialsFile = Files.createTempFile("credentials", "test");
-    Files.writeString(credentialsFile, "https://user:SECRET@github.com");
+    Files.writeString(
+        credentialsFile,
+        "https://user:SECRET@github.com\nhttps://user:SECRET@ghop.example.com\n");
     builder.git.credentialHelperStorePath = credentialsFile.toString();
     Path repoGitDir = Files.createTempDirectory("userApprovalValidation-repoGitDir");
     gitRepository = GitRepository.newRepo(true, repoGitDir, GitTestUtil.getGitEnv()).init();
@@ -74,13 +73,16 @@ public final class GitHubUserApprovalsValidatorTest {
     gitTestUtil.mockRemoteGitRepos();
   }
 
-  private GitHubUserApprovalsValidator getUnitUnderTest() throws Exception {
+  private GitHubUserApprovalsValidator getUnitUnderTest(String projectUrl) throws Exception {
     return new GitHubUserApprovalsValidator(
-        builder.github.newGitHubApiSupplier(PROJECT_URL, null, null, githubHost),
-        builder.github.newGitHubGraphQLApiSupplier(PROJECT_URL, null, null, githubHost),
+        builder.github.newGitHubApiSupplier(projectUrl, null, null),
+        builder.github.newGitHubGraphQlApiSupplier(projectUrl, null, null),
         console,
-        githubHost,
         params);
+  }
+
+  private GitHubUserApprovalsValidator getUnitUnderTest() throws Exception {
+    return getUnitUnderTest(PROJECT_URL);
   }
 
   @Test
@@ -699,8 +701,108 @@ public final class GitHubUserApprovalsValidatorTest {
                 + ")*");
   }
 
-  private ImmutableList<ChangeWithApprovals> generateChangeList(GitRepository gitRepository,
-      String project, ImmutableListMultimap<String, String> labels, String... shas)
+  @Test
+  public void testGitHubUserApprovalsValidator_withCustomHost() throws Exception {
+    String customHost = "ghop.example.com";
+    String customUrl = "https://" + customHost + "/" + PROJECT_ID;
+    gitTestUtil.mockApi(
+        eq("GET"),
+        eq("https://" + customHost + "/api/v3/repos/google/copybara"),
+        GitTestUtil.mockResponse("{\"default_branch\": \"main\"}"));
+    gitTestUtil.mockApi(
+        eq("POST"),
+        eq("https://" + customHost + "/api/v3/graphql"),
+        GitTestUtil.mockResponse(
+            """
+            {
+              "data": {
+                "repository": {
+                  "ref": {
+                    "target": {
+                      "id": "C_notreadatall",
+                      "history": {
+                        "nodes": [
+                          {
+                            "id": "C_notreadatall",
+                            "oid": "3071d674373ab56d8a7f264d308b39b7773b9e44",
+                            "associatedPullRequests": {
+                              "edges": [
+                                {
+                                  "node": {
+                                    "title": "title place holder",
+                                    "author": {
+                                      "login": "copybaraauthor"
+                                    },
+                                    "reviewDecision": "APPROVED",
+                                    "latestOpinionatedReviews": {
+                                      "edges": [
+                                        {
+                                          "node": {
+                                            "author": {
+                                              "login": "copybarareviewer"
+                                            },
+                                            "state": "APPROVED"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """));
+    GitHubUserApprovalsValidator validator = getUnitUnderTest(customUrl);
+    ImmutableList<ChangeWithApprovals> changes =
+        generateChangeListWithHost(
+            gitRepository,
+            customHost,
+            PROJECT_ID,
+            ImmutableListMultimap.of(),
+            "3071d674373ab56d8a7f264d308b39b7773b9e44");
+
+    ImmutableList<ChangeWithApprovals> approvals =
+        validator.mapApprovalsForUserPredicates(changes, /* branch= */ null);
+
+    assertThat(approvals).hasSize(changes.size());
+    assertThat(Iterables.getOnlyElement(approvals).getPredicates())
+        .containsExactly(
+            new UserPredicate(
+                "copybaraauthor",
+                UserPredicate.UserPredicateType.OWNER,
+                customUrl,
+                "GitHub user 'copybaraauthor' authored change with sha"
+                    + " '3071d674373ab56d8a7f264d308b39b7773b9e44'."),
+            new UserPredicate(
+                "copybarareviewer",
+                UserPredicate.UserPredicateType.LGTM,
+                customUrl,
+                "GitHub user 'copybarareviewer' approved change with sha"
+                    + " '3071d674373ab56d8a7f264d308b39b7773b9e44'."));
+  }
+
+  private ImmutableList<ChangeWithApprovals> generateChangeList(
+      GitRepository gitRepository,
+      String project,
+      ImmutableListMultimap<String, String> labels,
+      String... shas)
+      throws Exception {
+    return generateChangeListWithHost(gitRepository, "github.com", project, labels, shas);
+  }
+
+  private ImmutableList<ChangeWithApprovals> generateChangeListWithHost(
+      GitRepository gitRepository,
+      String host,
+      String project,
+      ImmutableListMultimap<String, String> labels,
+      String... shas)
       throws Exception {
     ImmutableList.Builder<ChangeWithApprovals> changes = ImmutableList.builder();
     for (String sha : shas) {
@@ -711,7 +813,7 @@ public final class GitHubUserApprovalsValidatorTest {
               "reviewRef_unused",
               "main",
               ImmutableListMultimap.of(),
-              String.format("https://github.com/%s", project));
+              String.format("https://%s/%s", host, project));
       Change<GitRevision> change =
           new Change<>(
               revision,

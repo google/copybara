@@ -35,7 +35,7 @@ import com.google.copybara.git.github.api.CommitHistoryResponse.HistoryNode;
 import com.google.copybara.git.github.api.GitHubApi;
 import com.google.copybara.git.github.api.GitHubGraphQLApi;
 import com.google.copybara.git.github.api.GitHubGraphQLApi.GetCommitHistoryParams;
-import com.google.copybara.git.github.util.GitHubHost;
+import com.google.copybara.git.github.util.GitHubIdentifier;
 import com.google.copybara.util.console.Console;
 import java.util.List;
 import java.util.Optional;
@@ -47,7 +47,6 @@ public class GitHubUserApprovalsValidator {
   private final LazyResourceLoader<GitHubApi> restApiLoader;
   private final LazyResourceLoader<GitHubGraphQLApi> graphQlApiLoader;
   private final Console console;
-  private final GitHubHost githubHost;
   private final GetCommitHistoryParams params;
 
   /**
@@ -55,21 +54,19 @@ public class GitHubUserApprovalsValidator {
    * authorship and approving reviewers based on a {@code ChangeWithApprovals} commit and pull
    * request history on GitHub.
    *
-   * @param apiLoader - GraphQL api used to query for GitHub commit and pull request history.
+   * @param restApiLoader - REST api used to infer the default branch when {@code branch} is unset.
+   * @param graphQlApiLoader - GraphQL api used to query for GitHub commit and pull request history.
    * @param console - used to output relevant issues to the user.
-   * @param githubHost utility object to extract project identifiers from GitHub URLs.
    * @param params used to describe scope of commit history to review.
    */
   public GitHubUserApprovalsValidator(
       LazyResourceLoader<GitHubApi> restApiLoader,
       LazyResourceLoader<GitHubGraphQLApi> graphQlApiLoader,
       Console console,
-      GitHubHost githubHost,
       GetCommitHistoryParams params) {
     this.restApiLoader = restApiLoader;
     this.graphQlApiLoader = graphQlApiLoader;
     this.console = console;
-    this.githubHost = githubHost;
     this.params = params;
   }
 
@@ -91,10 +88,10 @@ public class GitHubUserApprovalsValidator {
       return ImmutableList.of();
     }
     String url = Iterables.getLast(changes).getChange().getRevision().getUrl();
-    String organization = githubHost.getUserNameFromUrl(url);
-
-    String projectName = githubHost.getProjectNameFromUrl(url);
-    String repository = projectName.substring(projectName.lastIndexOf("/") + 1);
+    GitHubIdentifier gitHubIdentifier = GitHubOptions.parseGitHubIdentifier(url);
+    String organization = gitHubIdentifier.getOwnerOrOrganizationName();
+    String projectName = gitHubIdentifier.getPath();
+    String repository = gitHubIdentifier.getRepoName();
     ImmutableList.Builder<ChangeWithApprovals> builder = ImmutableList.builder();
 
     CommitHistoryResponse response = null;

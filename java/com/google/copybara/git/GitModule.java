@@ -3639,13 +3639,12 @@ public class GitModule implements LabelsAwareModule, StarlarkValue {
         githubOptions,
         gitHubHost,
         new GitHubSecuritySettingsValidator(
-            githubOptions.newGitHubApiSupplier(url, null, creds, gitHubHost),
+            githubOptions.newGitHubApiSupplier(url, null, creds),
             generalOptions.console()),
         new GitHubUserApprovalsValidator(
-            githubOptions.newGitHubApiSupplier(url, null, creds, gitHubHost),
-            githubOptions.newGitHubGraphQLApiSupplier(url, null, creds, gitHubHost),
+            githubOptions.newGitHubApiSupplier(url, null, creds),
+            githubOptions.newGitHubGraphQlApiSupplier(url, null, creds),
             generalOptions.console(),
-            gitHubHost,
             new GetCommitHistoryParams(
                 /* commits= */ githubOptions.gqlOverride.get(0),
                 /* pullRequests= */ githubOptions.gqlOverride.get(1),
@@ -3662,13 +3661,12 @@ public class GitModule implements LabelsAwareModule, StarlarkValue {
         gitHubHost,
         branch,
         new GitHubSecuritySettingsValidator(
-            githubOptions.newGitHubApiSupplier(url, null, creds, gitHubHost),
+            githubOptions.newGitHubApiSupplier(url, null, creds),
             generalOptions.console()),
         new GitHubUserApprovalsValidator(
-            githubOptions.newGitHubApiSupplier(url, null, creds, gitHubHost),
-            githubOptions.newGitHubGraphQLApiSupplier(url, null, creds, gitHubHost),
+            githubOptions.newGitHubApiSupplier(url, null, creds),
+            githubOptions.newGitHubGraphQlApiSupplier(url, null, creds),
             generalOptions.console(),
-            gitHubHost,
             new GetCommitHistoryParams(
                 /* commits= */ githubOptions.gqlOverride.get(0),
                 /* pullRequests= */ githubOptions.gqlOverride.get(1),

@@ -90,7 +90,6 @@ public final class GitHubPreSubmitApprovalsProviderTest {
             gitHubOptions.newGitHubApiSupplier(PROJECT_URL, null, null, gitHubHost),
             gitHubOptions.newGitHubGraphQLApiSupplier(PROJECT_URL, null, null, gitHubHost),
             console,
-            gitHubHost,
             params),
         null);
   }
