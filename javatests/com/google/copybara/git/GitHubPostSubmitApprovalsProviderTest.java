@@ -29,7 +29,6 @@ import com.google.copybara.approval.StatementPredicate;
 import com.google.copybara.approval.UserPredicate;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.git.github.api.GitHubGraphQLApi.GetCommitHistoryParams;
-import com.google.copybara.git.github.util.GitHubHost;
 import com.google.copybara.revision.Change;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.testing.git.GitTestUtil;
@@ -49,14 +48,12 @@ public final class GitHubPostSubmitApprovalsProviderTest {
   private GitTestUtil gitTestUtil;
   private TestingConsole console;
   private GitRepository gitRepository;
-  private GitHubHost githubHost;
   private GetCommitHistoryParams params;
   private static final String PROJECT_URL = "https://github.com/google/copybara";
 
   @Before
   public void setUp() throws Exception {
     params = new GetCommitHistoryParams(5, 5, 5);
-    githubHost = new GitHubHost("github.com");
     console = new TestingConsole();
     builder =
         new OptionsBuilder()
@@ -66,7 +63,9 @@ public final class GitHubPostSubmitApprovalsProviderTest {
             .setEnvironment(GitTestUtil.getGitEnv().getEnvironment());
 
     Path credentialsFile = Files.createTempFile("credentials", "test");
-    Files.writeString(credentialsFile, "https://user:SECRET@github.com");
+    Files.writeString(
+        credentialsFile,
+        "https://user:SECRET@github.com\nhttps://user:SECRET@ghop.example.com\n");
     builder.git.credentialHelperStorePath = credentialsFile.toString();
     Path repoGitDir = Files.createTempDirectory("githubPostSubmitApprovalProvider-repoGitDir");
     gitRepository = GitRepository.newRepo(true, repoGitDir, GitTestUtil.getGitEnv()).init();
@@ -74,19 +73,22 @@ public final class GitHubPostSubmitApprovalsProviderTest {
     gitTestUtil.mockRemoteGitRepos();
   }
 
-  private ApprovalsProvider getApprovalProviderUnderTest(GitHubOptions gitHubOptions, String branch)
-      throws Exception {
+  private ApprovalsProvider getApprovalProviderUnderTest(
+      GitHubOptions gitHubOptions, String projectUrl, String branch) throws Exception {
     return new GitHubPostSubmitApprovalsProvider(
-        githubHost,
         branch,
         new GitHubSecuritySettingsValidator(
-            gitHubOptions.newGitHubApiSupplier(PROJECT_URL, null, null, githubHost),
-            console),
+            gitHubOptions.newGitHubApiSupplier(projectUrl, null, null), console),
         new GitHubUserApprovalsValidator(
-            gitHubOptions.newGitHubApiSupplier(PROJECT_URL, null, null, githubHost),
-            gitHubOptions.newGitHubGraphQLApiSupplier(PROJECT_URL, null, null, githubHost),
+            gitHubOptions.newGitHubApiSupplier(projectUrl, null, null),
+            gitHubOptions.newGitHubGraphQlApiSupplier(projectUrl, null, null),
             console,
             params));
+  }
+
+  private ApprovalsProvider getApprovalProviderUnderTest(GitHubOptions gitHubOptions, String branch)
+      throws Exception {
+    return getApprovalProviderUnderTest(gitHubOptions, PROJECT_URL, branch);
   }
 
   private ApprovalsProvider getApprovalProviderUnderTest(GitHubOptions gitHubOptions)
@@ -96,6 +98,11 @@ public final class GitHubPostSubmitApprovalsProviderTest {
 
   private ImmutableList<ChangeWithApprovals> generateChangeList(
       GitRepository gitRepository, String project, String... shas) throws Exception {
+    return generateChangeListWithHost(gitRepository, "github.com", project, shas);
+  }
+
+  private ImmutableList<ChangeWithApprovals> generateChangeListWithHost(
+      GitRepository gitRepository, String host, String project, String... shas) throws Exception {
     ImmutableList.Builder<ChangeWithApprovals> changes = ImmutableList.builder();
     for (String sha : shas) {
       GitRevision revision =
@@ -105,7 +112,7 @@ public final class GitHubPostSubmitApprovalsProviderTest {
               "reviewRef_unused",
               "main",
               ImmutableListMultimap.of(),
-              String.format("https://github.com/%s", project));
+              String.format("https://%s/%s", host, project));
       Change<GitRevision> change =
           new Change<>(
               revision,
@@ -869,5 +876,119 @@ public final class GitHubPostSubmitApprovalsProviderTest {
                   String.format(
                       "GitHub user 'copybarareviewer' approved change with sha '%s'.", sha)));
     }
+  }
+
+  @Test
+  public void testGitHubPostSubmitApprovalsProvider_withCustomHost() throws Exception {
+    String customHost = "ghop.example.com";
+    String customUrl = "https://" + customHost + "/google/copybara";
+    gitTestUtil.mockApi(
+        eq("GET"),
+        eq("https://" + customHost + "/api/v3/orgs/google"),
+        GitTestUtil.mockResponse("{\"two_factor_requirement_enabled\":true}"));
+    gitTestUtil.mockApi(
+        eq("POST"),
+        eq("https://" + customHost + "/api/v3/graphql"),
+        GitTestUtil.mockResponse(
+            """
+            {
+              "data": {
+                "repository": {
+                  "ref": {
+                    "target": {
+                      "id": "C_notreadatall",
+                      "history": {
+                        "nodes": [
+                          {
+                            "id": "C_notreadatall",
+                            "oid": "3368ee55bcad7df67a18b588144e0888d6fa93ac",
+                            "associatedPullRequests": {
+                              "edges": [
+                                {
+                                  "node": {
+                                    "title": "title place holder",
+                                    "author": {
+                                      "login": "copybaraauthor"
+                                    },
+                                    "reviewDecision": "APPROVED",
+                                    "latestOpinionatedReviews": {
+                                      "edges": [
+                                        {
+                                          "node": {
+                                            "author": {
+                                              "login": "copybarareviewer"
+                                            },
+                                            "state": "APPROVED"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """));
+    ApprovalsProvider underTest = getApprovalProviderUnderTest(builder.github, customUrl, "main");
+    ImmutableList<ChangeWithApprovals> changes =
+        generateChangeListWithHost(
+            gitRepository, customHost, "google/copybara", "3368ee55bcad7df67a18b588144e0888d6fa93ac");
+
+    ApprovalsResult approvalsResult = underTest.computeApprovals(changes, null, console);
+
+    assertThat(approvalsResult.getChanges()).isNotEmpty();
+    assertThat(Iterables.getOnlyElement(approvalsResult.getChanges()).getPredicates())
+        .containsExactly(
+            new StatementPredicate(
+                GitHubSecuritySettingsValidator.TWO_FACTOR_PREDICATE_TYPE,
+                "Whether the organization that the change originated from has two factor"
+                    + " authentication requirement enabled.",
+                customUrl),
+            new UserPredicate(
+                "copybaraauthor",
+                UserPredicate.UserPredicateType.OWNER,
+                customUrl,
+                "GitHub user 'copybaraauthor' authored change with sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac'."),
+            new UserPredicate(
+                "copybarareviewer",
+                UserPredicate.UserPredicateType.LGTM,
+                customUrl,
+                "GitHub user 'copybarareviewer' approved change with sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac'."));
+  }
+
+  @Test
+  public void testGitHubPostSubmitApprovalsProvider_withMismatchedHost_skipsApprovals()
+      throws Exception {
+    ApprovalsProvider underTest = getApprovalProviderUnderTest(builder.github);
+    ImmutableList<ChangeWithApprovals> changes =
+        ImmutableList.<ChangeWithApprovals>builder()
+            .addAll(
+                generateChangeListWithHost(
+                    gitRepository,
+                    "ghop.example.com",
+                    "google/copybara",
+                    "3368ee55bcad7df67a18b588144e0888d6fa93aa"))
+            .addAll(
+                generateChangeListWithHost(
+                    gitRepository,
+                    "github.com",
+                    "google/copybara",
+                    "3368ee55bcad7df67a18b588144e0888d6fa93ab"))
+            .build();
+
+    ApprovalsResult approvalsResult = underTest.computeApprovals(changes, null, console);
+
+    assertThat(approvalsResult.getChanges()).containsExactlyElementsIn(changes).inOrder();
+    assertThat(approvalsResult.getChanges().get(0).getPredicates()).isEmpty();
+    assertThat(approvalsResult.getChanges().get(1).getPredicates()).isEmpty();
   }
 }

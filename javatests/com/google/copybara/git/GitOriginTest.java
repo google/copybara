@@ -24,6 +24,7 @@ import static com.google.copybara.testing.git.GitTestUtil.writeFile;
 import static com.google.copybara.util.Glob.createGlob;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 
 import com.google.api.client.http.HttpTransport;
@@ -44,6 +45,10 @@ import com.google.copybara.Origin.Reader.ChangesResponse.EmptyReason;
 import com.google.copybara.TransformWork;
 import com.google.copybara.Workflow;
 import com.google.copybara.approval.ApprovalsProvider;
+import com.google.copybara.approval.ApprovalsProvider.ApprovalsResult;
+import com.google.copybara.approval.ChangeWithApprovals;
+import com.google.copybara.approval.StatementPredicate;
+import com.google.copybara.approval.UserPredicate;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.authoring.Authoring;
 import com.google.copybara.authoring.Authoring.AuthoringMappingMode;
@@ -360,6 +365,124 @@ public class GitOriginTest {
             )
             """);
     assertThat(origin.getApprovalsProvider()).isInstanceOf(GitHubPostSubmitApprovalsProvider.class);
+  }
+
+  @Test
+  public void testApprovalsProviderBinding_forCustomHostGitHubPostSubmitOrigin() throws Exception {
+    String customHost = "ghop.example.com";
+    String customUrl = "https://" + customHost + "/google/copybara";
+    Path credentialsFile = Files.createTempFile("credentials", "test");
+    Files.writeString(credentialsFile, "https://user:SECRET@" + customHost + "\n");
+    options.git.credentialHelperStorePath = credentialsFile.toString();
+    GitTestUtil gitTestUtil = new GitTestUtil(options);
+    gitTestUtil.mockRemoteGitRepos();
+    gitTestUtil.mockApi(
+        eq("GET"),
+        eq("https://" + customHost + "/api/v3/orgs/google"),
+        GitTestUtil.mockResponse("{\"two_factor_requirement_enabled\":true}"));
+    gitTestUtil.mockApi(
+        eq("POST"),
+        eq("https://" + customHost + "/api/v3/graphql"),
+        GitTestUtil.mockResponse(
+            """
+            {
+              "data": {
+                "repository": {
+                  "ref": {
+                    "target": {
+                      "id": "C_notreadatall",
+                      "history": {
+                        "nodes": [
+                          {
+                            "id": "C_notreadatall",
+                            "oid": "3368ee55bcad7df67a18b588144e0888d6fa93ac",
+                            "associatedPullRequests": {
+                              "edges": [
+                                {
+                                  "node": {
+                                    "title": "title place holder",
+                                    "author": {
+                                      "login": "copybaraauthor"
+                                    },
+                                    "reviewDecision": "APPROVED",
+                                    "latestOpinionatedReviews": {
+                                      "edges": [
+                                        {
+                                          "node": {
+                                            "author": {
+                                              "login": "copybarareviewer"
+                                            },
+                                            "state": "APPROVED"
+                                          }
+                                        }
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """));
+    origin =
+        skylark.eval(
+            "result",
+            String.format(
+                """
+                result = git.github_origin(
+                    url = '%s',
+                    ref = 'main',
+                    github_host_name = '%s',
+                )
+                """,
+                customUrl, customHost));
+    GitRevision revision =
+        new GitRevision(
+            repo,
+            "3368ee55bcad7df67a18b588144e0888d6fa93ac",
+            "reviewRef_unused",
+            "main",
+            ImmutableListMultimap.of(),
+            customUrl);
+    ChangeWithApprovals change =
+        new ChangeWithApprovals(
+            new Change<>(
+                revision,
+                new Author("copybarauser", "copybarauser@google.com"),
+                "placeholder message",
+                ZonedDateTime.now(ZoneId.of("America/Los_Angeles")),
+                ImmutableListMultimap.of()));
+
+    ApprovalsProvider approvalsProvider = origin.getApprovalsProvider();
+    ApprovalsResult result =
+        approvalsProvider.computeApprovals(ImmutableList.of(change), null, console);
+
+    assertThat(approvalsProvider).isInstanceOf(GitHubPostSubmitApprovalsProvider.class);
+    assertThat(Iterables.getOnlyElement(result.getChanges()).getPredicates())
+        .containsExactly(
+            new StatementPredicate(
+                GitHubSecuritySettingsValidator.TWO_FACTOR_PREDICATE_TYPE,
+                "Whether the organization that the change originated from has two factor"
+                    + " authentication requirement enabled.",
+                customUrl),
+            new UserPredicate(
+                "copybaraauthor",
+                UserPredicate.UserPredicateType.OWNER,
+                customUrl,
+                "GitHub user 'copybaraauthor' authored change with sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac'."),
+            new UserPredicate(
+                "copybarareviewer",
+                UserPredicate.UserPredicateType.LGTM,
+                customUrl,
+                "GitHub user 'copybarareviewer' approved change with sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac'."));
   }
 
   @Test

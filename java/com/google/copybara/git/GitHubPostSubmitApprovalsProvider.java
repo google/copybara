@@ -23,7 +23,7 @@ import com.google.copybara.approval.ApprovalsProvider;
 import com.google.copybara.approval.ChangeWithApprovals;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
-import com.google.copybara.git.github.util.GitHubHost;
+import com.google.copybara.git.github.util.GitHubIdentifier;
 import com.google.copybara.revision.Revision;
 import com.google.copybara.util.console.Console;
 import java.util.Collection;
@@ -33,7 +33,6 @@ import java.util.function.Function;
 public class GitHubPostSubmitApprovalsProvider implements ApprovalsProvider {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
   private final String branch;
-  private final GitHubHost githubHost;
   private final GitHubSecuritySettingsValidator securitySettingsValidator;
   private final GitHubUserApprovalsValidator userApprovalsValidator;
 
@@ -46,8 +45,6 @@ public class GitHubPostSubmitApprovalsProvider implements ApprovalsProvider {
    * An implementation of the {@code ApprovalsProvider} that specializes in describing postsubmit
    * imports.
    *
-   * @param githubHost utility object used to extract a change's GitHub origin components from the
-   *     URL.
    * @param branch the branch to target postsubmit approval provisions for. If left null or empty,
    *     this object will ls-remote for an primary branch of the remote origin.
    * @param securitySettingsValidator utility object used to provision statement predicates on a
@@ -56,11 +53,9 @@ public class GitHubPostSubmitApprovalsProvider implements ApprovalsProvider {
    *     pull request approval and authorship state.
    */
   public GitHubPostSubmitApprovalsProvider(
-      GitHubHost githubHost,
       String branch,
       GitHubSecuritySettingsValidator securitySettingsValidator,
       GitHubUserApprovalsValidator userApprovalsValidator) {
-    this.githubHost = githubHost;
     this.branch = branch;
     this.securitySettingsValidator = securitySettingsValidator;
     this.userApprovalsValidator = userApprovalsValidator;
@@ -87,11 +82,13 @@ public class GitHubPostSubmitApprovalsProvider implements ApprovalsProvider {
       return new ApprovalsResult(ImmutableList.of());
     }
     Revision sampleRevision = Iterables.getLast(changes).getChange().getRevision();
-    String projectId = githubHost.getProjectNameFromUrl(sampleRevision.getUrl());
-    String organization = githubHost.getUserNameFromUrl(sampleRevision.getUrl());
+    GitHubIdentifier sampleIdentifier =
+        GitHubOptions.parseGitHubIdentifier(sampleRevision.getUrl());
+    String projectId = sampleIdentifier.getPath();
+    String organization = sampleIdentifier.getOwnerOrOrganizationName();
 
     ImmutableList<ChangeWithApprovals> unusualChanges =
-        findChangesWithUnExpectedOrigin(projectId, changes);
+        findChangesWithUnExpectedOrigin(sampleIdentifier, changes);
     if (!unusualChanges.isEmpty()) {
       console.warnFmt(
           "Expected all changes to originate from GitHub project '%s'. But these changes have other"
@@ -128,19 +125,20 @@ public class GitHubPostSubmitApprovalsProvider implements ApprovalsProvider {
   }
 
   /**
-   * Finds subset of changes in {@code changes} that do not origin from {@code projectId}
+   * Finds subset of changes in {@code changes} that do not originate from {@code expectedOrigin}.
    *
-   * @param projectId the expected GitHub project that {@code changes} all come from
+   * @param expectedOrigin the expected GitHub project that {@code changes} all come from
    * @param changes the list of changes where this method searches for changes that do not originate
-   *     from {@code projectId}
+   *     from {@code expectedOrigin}
    */
   private ImmutableList<ChangeWithApprovals> findChangesWithUnExpectedOrigin(
-      String projectId, ImmutableList<ChangeWithApprovals> changes) throws ValidationException {
+      GitHubIdentifier expectedOrigin, ImmutableList<ChangeWithApprovals> changes)
+      throws ValidationException {
     ImmutableList.Builder<ChangeWithApprovals> unusualChanges = ImmutableList.builder();
     for (ChangeWithApprovals change : changes) {
-      if (!githubHost
-          .getProjectNameFromUrl(change.getChange().getRevision().getUrl())
-          .equals(projectId)) {
+      GitHubIdentifier changeOrigin =
+          GitHubOptions.parseGitHubIdentifier(change.getChange().getRevision().getUrl());
+      if (!changeOrigin.getUrl().equals(expectedOrigin.getUrl())) {
         unusualChanges.add(change);
       }
     }
