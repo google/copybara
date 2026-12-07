@@ -37,8 +37,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import javax.annotation.Nullable;
 
 /**
@@ -84,6 +87,7 @@ public final class MergeImportTool {
    * @param baselineWorkdir A copy of the baseline repository state, already populated by the caller
    * @param diffToolWorkdir A working directory for the CommandLineDiffUtil
    * @return a list of paths that resulted in merge errors.
+   * @throws ValidationException if a symlink in one of the workdirs points outside of it
    */
   public ImmutableList<String> mergeImport(
       Path originWorkdir,
@@ -97,6 +101,10 @@ public final class MergeImportTool {
     HashSet<Path> mergeErrorPaths = new HashSet<>();
     HashSet<Path> troublePaths = new HashSet<>();
     HashSet<FilePathInformation> filesToProcess = new HashSet<>();
+    WorkdirEscapeChecker originChecker = new WorkdirEscapeChecker(originWorkdir, "origin");
+    WorkdirEscapeChecker baselineChecker = new WorkdirEscapeChecker(baselineWorkdir, "baseline");
+    WorkdirEscapeChecker destinationChecker =
+        new WorkdirEscapeChecker(destinationWorkdir, "destination");
     maybeDebugFolder(originWorkdir, "current");
     maybeDebugFolder(baselineWorkdir, "baseline");
     maybeDebugFolder(destinationWorkdir, "destination");
@@ -113,8 +121,17 @@ public final class MergeImportTool {
             Path relativizedFile = packagePath.relativize(relativeFile);
             boolean match = matcher.relativeTo(Path.of("")).matches(relativizedFile);
 
+            if (!match) {
+              return FileVisitResult.CONTINUE;
+            }
+            // Check before Files.exists so that we don't stat through a symlink that leaves the
+            // workdir.
+            if (destinationChecker.escapes(destinationFile)
+                || baselineChecker.escapes(baselineFile)) {
+              return FileVisitResult.CONTINUE;
+            }
             // All 3 files must be present to merge
-            if (!Files.exists(destinationFile) || !Files.exists(baselineFile) || !match) {
+            if (!Files.exists(destinationFile) || !Files.exists(baselineFile)) {
               return FileVisitResult.CONTINUE;
             }
             // No internal-only modifications, no need to merge
@@ -159,6 +176,11 @@ public final class MergeImportTool {
             if (visitedSet.contains(relativeFile)) {
               return FileVisitResult.CONTINUE;
             }
+            // Check before Files.exists so that we don't stat through a symlink that leaves the
+            // workdir.
+            if (originChecker.escapes(originFile) || baselineChecker.escapes(baselineFile)) {
+              return FileVisitResult.CONTINUE;
+            }
             // destination only file - keep it
             if (!Files.exists(originFile) && !Files.exists(baselineFile)) {
               Files.createDirectories(originWorkdir.resolve(relativeFile).getParent());
@@ -173,6 +195,8 @@ public final class MergeImportTool {
         };
 
     Files.walkFileTree(originWorkdir, originWorkdirFileVisitor);
+    // Fail before running any merges.
+    checkNoSymlinkEscapes(originChecker, baselineChecker, destinationChecker);
     logger.atInfo().log("Using %d thread(s) for merging files", threadsForMergeImport);
     List<OperationResults> results =
         new LocalParallelizer(threadsForMergeImport, THREADS_MIN_SIZE).run(
@@ -183,6 +207,7 @@ public final class MergeImportTool {
       troublePaths.addAll(result.troublePaths());
     }
     Files.walkFileTree(destinationWorkdir, destinationWorkdirFileVisitor);
+    checkNoSymlinkEscapes(originChecker, baselineChecker, destinationChecker);
     if (!mergeErrorPaths.isEmpty()) {
       mergeErrorPaths.forEach(path -> console.warn(String.format("Merge error for path %s", path)));
     }
@@ -267,6 +292,59 @@ public final class MergeImportTool {
           ImmutableSet.copyOf(visitedSet),
           ImmutableSet.copyOf(mergeErrorPaths),
           ImmutableSet.copyOf(troublePaths));
+    }
+  }
+
+  /**
+   * Fails if any checker found a path that a symlink redirects outside of its workdir. Those paths
+   * were skipped when found, so nothing outside of the workdirs was read or written.
+   */
+  private static void checkNoSymlinkEscapes(WorkdirEscapeChecker... checkers)
+      throws ValidationException {
+    List<String> escapedPaths = new ArrayList<>();
+    for (WorkdirEscapeChecker checker : checkers) {
+      for (Path path : checker.escapedPaths) {
+        escapedPaths.add(String.format("  %s: %s", checker.workdirName, path));
+      }
+    }
+    if (!escapedPaths.isEmpty()) {
+      throw new ValidationException(
+          "Merge import found symlinks that point outside of their directory. Remove the symlinks"
+              + " or exclude these paths from origin_files/destination_files:\n"
+              + String.join("\n", escapedPaths));
+    }
+  }
+
+  /**
+   * Detects paths under a workdir that a symlink redirects outside of it, so that merge import
+   * doesn't read or write files outside the workdirs, and records each one so that the merge can
+   * fail with the full list.
+   */
+  private final class WorkdirEscapeChecker {
+
+    private final FileUtil.SymlinkEscapeChecker checker;
+    private final String workdirName;
+    // Relative to the workdir. Both visitors can check the same baseline path, so this is a set.
+    private final Set<Path> escapedPaths = new LinkedHashSet<>();
+
+    WorkdirEscapeChecker(Path workdir, String workdirName) {
+      this.checker = new FileUtil.SymlinkEscapeChecker(workdir);
+      this.workdirName = workdirName;
+    }
+
+    /** Returns true, and records the path, if accessing {@code path} would leave the workdir. */
+    boolean escapes(Path path) {
+      boolean escapes;
+      try {
+        escapes = checker.escapes(path);
+      } catch (IOException e) {
+        logger.atWarning().withCause(e).log("Cannot resolve %s", path);
+        escapes = true;
+      }
+      if (escapes) {
+        escapedPaths.add(checker.getRoot().relativize(path));
+      }
+      return escapes;
     }
   }
 

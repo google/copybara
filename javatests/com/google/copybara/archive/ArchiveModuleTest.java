@@ -17,6 +17,7 @@
 package com.google.copybara.archive;
 
 import static com.google.common.truth.Truth.assertThat;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
@@ -208,6 +209,49 @@ public class ArchiveModuleTest {
   }
 
   @Test
+  public void testExtract_symlinkInsideCheckout_followed() throws Exception {
+    Files.createDirectories(workdir.resolve("shared"));
+    Files.createDirectories(workdir.resolve("archive_result"));
+    Files.createSymbolicLink(workdir.resolve("archive_result/lib"), Path.of("../shared"));
+    writeZip(workdir.resolve("lib.zip"), "lib/foo.txt", "copybara");
+    TransformWork work = TransformWorks.of(workdir, "test", console);
+    Transformation t = skylark.eval("t", """
+        def test(ctx):
+           archive.extract(
+               archive = ctx.new_path("lib.zip"),
+               type = "ZIP",
+               destination_folder = ctx.new_path("archive_result"),
+           )
+        t = core.dynamic_transform(test)""");
+
+    t.transform(work);
+
+    assertThat(Files.readString(workdir.resolve("shared/foo.txt"))).isEqualTo("copybara");
+  }
+
+  @Test
+  public void testExtract_symlinkOutsideCheckout_fails() throws Exception {
+    Path outside = Files.createTempDirectory("outside");
+    Files.createDirectories(workdir.resolve("archive_result"));
+    Files.createSymbolicLink(workdir.resolve("archive_result/lib"), outside);
+    writeZip(workdir.resolve("lib.zip"), "lib/foo.txt", "copybara");
+    TransformWork work = TransformWorks.of(workdir, "test", console);
+    Transformation t = skylark.eval("t", """
+        def test(ctx):
+           archive.extract(
+               archive = ctx.new_path("lib.zip"),
+               type = "ZIP",
+               destination_folder = ctx.new_path("archive_result"),
+           )
+        t = core.dynamic_transform(test)""");
+
+    ValidationException thrown = assertThrows(ValidationException.class, () -> t.transform(work));
+
+    assertThat(thrown).hasMessageThat().contains("through a symlink: lib/foo.txt");
+    assertThat(Files.exists(outside.resolve("foo.txt"))).isFalse();
+  }
+
+  @Test
   public void testExtractToCurrentFolderDefault() throws Exception {
     TransformWork work = TransformWorks.of(workdir, "test", console);
     // The default directory where the archive is located is used, which is "archive_result" here
@@ -376,5 +420,13 @@ public class ArchiveModuleTest {
         .hasMessageThat()
         // AccessDeniedException is a subclass of IOException.
         .contains("There was an error creating the archive: java.nio.file.AccessDeniedException");
+  }
+
+  private static void writeZip(Path zip, String entryName, String contents) throws Exception {
+    try (ZipOutputStream zipOutputStream = new ZipOutputStream(Files.newOutputStream(zip))) {
+      zipOutputStream.putNextEntry(new ZipEntry(entryName));
+      zipOutputStream.write(contents.getBytes(UTF_8));
+      zipOutputStream.closeEntry();
+    }
   }
 }

@@ -132,9 +132,11 @@ public class ArchiveModule implements StarlarkValue {
         archivePath.resolve(".."));
 
     try (InputStream contents = Files.newInputStream(archivePath.fullPath())) {
+      // Symlinks in the destination folder may point anywhere in the checkout, but not outside.
       ExtractUtil.extractArchive(
           contents,
           destination.fullPath(),
+          destination.getCheckoutDir(),
           type,
           SkylarkUtil.convertFromNoneable(paths, null));
     } catch (IOException | ValidationException e) {

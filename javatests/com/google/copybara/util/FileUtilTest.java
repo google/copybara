@@ -397,4 +397,63 @@ public class FileUtilTest {
     assertThat(longPath.getFileName().toString()).isEqualTo(expected);
     assertThatPath(longPath.getParent()).isEqualTo(temp);
   }
+
+  @Test
+  public void testResolvesOutsideRoot() throws Exception {
+    Path root = Files.createDirectories(temp.resolve("root"));
+    Path outside = Files.createDirectories(temp.resolve("outside"));
+    Files.createDirectories(root.resolve("dir"));
+    Files.createSymbolicLink(root.resolve("inside_link"), root.resolve("dir"));
+    Files.createSymbolicLink(root.resolve("outside_link"), outside);
+    Files.createSymbolicLink(root.resolve("dangling"), root.resolve("missing"));
+
+    assertThat(FileUtil.resolvesOutsideRoot(root, root.resolve("dir/new/file.txt"))).isFalse();
+    assertThat(FileUtil.resolvesOutsideRoot(root, root.resolve("inside_link/file.txt"))).isFalse();
+    assertThat(FileUtil.resolvesOutsideRoot(root, root.resolve("outside_link"))).isTrue();
+    assertThat(FileUtil.resolvesOutsideRoot(root, root.resolve("outside_link/new/file.txt")))
+        .isTrue();
+    assertThat(FileUtil.resolvesOutsideRoot(root, root.resolve("dangling"))).isTrue();
+  }
+
+  @Test
+  public void testResolvesOutsideRoot_rejectsDotDot() throws Exception {
+    Path root = Files.createDirectories(temp.resolve("root"));
+    Path outside = Files.createDirectories(temp.resolve("outside/sub"));
+    // The OS resolves "link/.." to "outside", but lexical normalization would give "root".
+    Files.createSymbolicLink(root.resolve("link"), outside);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> FileUtil.resolvesOutsideRoot(root, root.resolve("link/../file.txt")));
+  }
+
+  @Test
+  public void testSymlinkEscapeChecker() throws Exception {
+    Path root = Files.createDirectories(temp.resolve("root"));
+    Path outside = Files.createDirectories(temp.resolve("outside"));
+    touch(outside.resolve("secret.txt"));
+    Files.createDirectories(root.resolve("dir"));
+    touch(root.resolve("dir/regular.txt"));
+    Files.createSymbolicLink(root.resolve("dir/leaf_link"), outside.resolve("secret.txt"));
+    Files.createSymbolicLink(root.resolve("dir_link"), outside);
+    FileUtil.SymlinkEscapeChecker checker = new FileUtil.SymlinkEscapeChecker(root);
+
+    // A file that doesn't exist yet, in a real dir inside the root.
+    assertThat(checker.escapes(root.resolve("dir/new.txt"))).isFalse();
+    // A symlink at the path itself is checked even though its parent was cached as inside.
+    assertThat(checker.escapes(root.resolve("dir/regular.txt"))).isFalse();
+    assertThat(checker.escapes(root.resolve("dir/leaf_link"))).isTrue();
+    // A symlinked parent dir, for both an existing and a not-yet-created file.
+    assertThat(checker.escapes(root.resolve("dir_link/secret.txt"))).isTrue();
+    assertThat(checker.escapes(root.resolve("dir_link/new.txt"))).isTrue();
+    // Relative paths and the filesystem root have no parent.
+    FileUtil.SymlinkEscapeChecker cwdChecker =
+        new FileUtil.SymlinkEscapeChecker(Paths.get("").toAbsolutePath());
+    assertThat(cwdChecker.escapes(Paths.get("new.txt"))).isFalse();
+    assertThat(checker.escapes(root.getRoot())).isTrue();
+    // '..' isn't normalized away, so 'dir_link/..' can't pass as inside.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> checker.escapes(root.resolve("dir_link/../dir/new.txt")));
+  }
 }

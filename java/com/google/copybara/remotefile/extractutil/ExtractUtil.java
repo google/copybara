@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 package com.google.copybara.remotefile.extractutil;
-import java.nio.file.Path;
+
 import com.google.common.io.MoreFiles;
 import com.google.copybara.exception.ValidationException;
+import com.google.copybara.util.FileUtil;
 import com.google.copybara.util.Glob;
 import java.io.IOException;
 import java.io.InputStream;
@@ -40,13 +41,32 @@ public final class ExtractUtil {
 
   private ExtractUtil() {}
 
-  /** Helper to read an archive from a stream */
+  /**
+   * Helper to read an archive from a stream. Fails if an existing symlink would redirect a write
+   * outside of {@code targetPath}.
+   */
   public static void extractArchive(
       InputStream contents, Path targetPath, ExtractType type, @Nullable Glob fileFilter)
+      throws IOException, ValidationException {
+    extractArchive(contents, targetPath, targetPath, type, fileFilter);
+  }
+
+  /**
+   * Same as {@link #extractArchive(InputStream, Path, ExtractType, Glob)}, but existing symlinks
+   * under {@code targetPath} may redirect writes anywhere inside {@code symlinkRoot}, for example
+   * the rest of a checkout. {@code symlinkRoot} must contain {@code targetPath}.
+   */
+  public static void extractArchive(
+      InputStream contents,
+      Path targetPath,
+      Path symlinkRoot,
+      ExtractType type,
+      @Nullable Glob fileFilter)
       throws IOException, ValidationException {
     Path root = targetPath.toAbsolutePath().normalize();
     PathMatcher rootedFilter = fileFilter != null ? fileFilter.relativeTo(root) : null;
 
+    FileUtil.SymlinkEscapeChecker symlinkChecker = new FileUtil.SymlinkEscapeChecker(symlinkRoot);
     ArchiveEntry archiveEntry;
     try (ArchiveInputStream<?> inputStream = createArchiveInputStream(contents, type)) {
       while (((archiveEntry = inputStream.getNextEntry()) != null)) {
@@ -60,6 +80,15 @@ public final class ExtractUtil {
         if ((rootedFilter != null && !rootedFilter.matches(resolvedPath))
             || archiveEntry.isDirectory()) {
           continue;
+        }
+
+        // The target dir can already contain symlinks (e.g. when extracting into a checkout).
+        // Don't let one of them redirect the write outside of the symlink root.
+        if (Files.exists(symlinkRoot) && symlinkChecker.escapes(resolvedPath)) {
+          throw new IOException(
+              String.format(
+                  "Archive entry would be written outside of %s through a symlink: %s",
+                  symlinkRoot, archiveEntry.getName()));
         }
 
         Files.createDirectories(resolvedPath.getParent());

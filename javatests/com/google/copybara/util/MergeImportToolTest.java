@@ -18,12 +18,14 @@ package com.google.copybara.util;
 
 import static com.google.common.truth.Truth.assertThat;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.google.common.collect.ImmutableList;
+import com.google.copybara.exception.ValidationException;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.util.MergeImportTool.MergeRunner;
 import com.google.copybara.util.console.Message.MessageType;
@@ -273,6 +275,226 @@ public final class MergeImportToolTest {
 
     verify(commandLineDiffUtil, never())
         .merge(any(Path.class), any(Path.class), any(Path.class), any(Path.class));
+  }
+
+  @Test
+  public void testDestinationOnlyFileNotCopiedThroughOriginSymlink() throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    Files.createSymbolicLink(originWorkdir.resolve("foo"), outside);
+    writeFile(destinationWorkdir, "foo/destination.txt", "destination only stuff");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(e).hasMessageThat().contains("origin: foo/destination.txt");
+    assertThat(Files.exists(outside.resolve("destination.txt"))).isFalse();
+  }
+
+  @Test
+  public void testFileNotMergedThroughDestinationSymlink() throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    String commonFileContents = "a\nb\nc\n";
+    writeFile(outside, "foo.txt", commonFileContents.concat("secret\n"));
+    Files.createSymbolicLink(destinationWorkdir.resolve("dir"), outside);
+    writeFile(baselineWorkdir, "dir/foo.txt", commonFileContents);
+    writeFile(originWorkdir, "dir/foo.txt", "foo\n".concat(commonFileContents));
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(e).hasMessageThat().contains("destination: dir/foo.txt");
+    assertThat(Files.readString(originWorkdir.resolve("dir/foo.txt")))
+        .isEqualTo("foo\n".concat(commonFileContents));
+  }
+
+  @Test
+  public void testFileMergedThroughSymlinkInsideWorkdir() throws Exception {
+    String commonFileContents = "a\nb\nc\n";
+    writeFile(destinationWorkdir, "real/foo.txt", commonFileContents.concat("bar\n"));
+    Files.createSymbolicLink(destinationWorkdir.resolve("dir"), destinationWorkdir.resolve("real"));
+    writeFile(baselineWorkdir, "dir/foo.txt", commonFileContents);
+    writeFile(originWorkdir, "dir/foo.txt", "foo\n".concat(commonFileContents));
+
+    var _ =
+        underTest.mergeImport(
+            originWorkdir, destinationWorkdir, baselineWorkdir, diffToolWorkdir, glob, packagePath);
+
+    assertThat(Files.readString(originWorkdir.resolve("dir/foo.txt")))
+        .isEqualTo("foo\n".concat(commonFileContents).concat("bar\n"));
+  }
+
+  @Test
+  public void testFileNotMergedThroughBaselineSymlink() throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    String commonFileContents = "a\nb\nc\n";
+    writeFile(outside, "foo.txt", commonFileContents);
+    Files.createSymbolicLink(baselineWorkdir.resolve("foo.txt"), outside.resolve("foo.txt"));
+    writeFile(originWorkdir, "foo.txt", "foo\n".concat(commonFileContents));
+    writeFile(destinationWorkdir, "foo.txt", commonFileContents.concat("bar\n"));
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(e).hasMessageThat().contains("baseline: foo.txt");
+    assertThat(Files.readString(originWorkdir.resolve("foo.txt")))
+        .isEqualTo("foo\n".concat(commonFileContents));
+  }
+
+  @Test
+  public void testDestinationOnlyFileCopiedThroughOriginSymlinkInsideWorkdir() throws Exception {
+    Files.createDirectories(originWorkdir.resolve("bar"));
+    Files.createSymbolicLink(originWorkdir.resolve("foo"), Path.of("bar"));
+    writeFile(destinationWorkdir, "foo/destination.txt", "destination only stuff");
+
+    var _ =
+        underTest.mergeImport(
+            originWorkdir, destinationWorkdir, baselineWorkdir, diffToolWorkdir, glob, packagePath);
+
+    assertThat(Files.readString(originWorkdir.resolve("bar/destination.txt")))
+        .isEqualTo("destination only stuff");
+  }
+
+  @Test
+  public void testFailsWhenOriginSymlinkCannotBeResolved() throws Exception {
+    // A symlink loop makes resolving the path fail with an IOException.
+    Files.createSymbolicLink(originWorkdir.resolve("loop"), Path.of("loop"));
+    writeFile(destinationWorkdir, "loop/destination.txt", "destination only stuff");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(e).hasMessageThat().contains("origin: loop/destination.txt");
+  }
+
+  @Test
+  public void testDestinationFile_baselineSymlinkOutside_fails() throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    writeFile(outside, "foo.txt", "a\nb\nc\n");
+    Files.createSymbolicLink(baselineWorkdir.resolve("foo.txt"), outside.resolve("foo.txt"));
+    writeFile(destinationWorkdir, "foo.txt", "a\nb\nc\n");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(e).hasMessageThat().contains("baseline: foo.txt");
+    assertThat(Files.readString(outside.resolve("foo.txt"))).isEqualTo("a\nb\nc\n");
+    assertThat(Files.isSymbolicLink(baselineWorkdir.resolve("foo.txt"))).isTrue();
+    assertThat(Files.exists(destinationWorkdir.resolve("foo.txt"))).isTrue();
+    assertThat(Files.exists(originWorkdir.resolve("foo.txt"))).isFalse();
+  }
+
+  @Test
+  public void testDeletePropagation_destinationDirSymlinkOutside_isNotWalked() throws Exception {
+    // The destination walk must not follow symlinked dirs: the delete-propagation branch only
+    // checks the origin and baseline paths, so following one would delete files outside.
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    writeFile(outside, "foo.txt", "a\nb\nc\n");
+    Files.createSymbolicLink(destinationWorkdir.resolve("dir"), outside);
+    writeFile(baselineWorkdir, "dir/foo.txt", "a\nb\nc\n");
+
+    var _ =
+        underTest.mergeImport(
+            originWorkdir, destinationWorkdir, baselineWorkdir, diffToolWorkdir, glob, packagePath);
+
+    assertThat(Files.readString(outside.resolve("foo.txt"))).isEqualTo("a\nb\nc\n");
+    assertThat(Files.exists(originWorkdir.resolve("dir"))).isFalse();
+  }
+
+  @Test
+  public void testDestinationFile_danglingOriginSymlink_fails() throws Exception {
+    Files.createSymbolicLink(originWorkdir.resolve("foo.txt"), Path.of("/nonexistent/foo.txt"));
+    writeFile(baselineWorkdir, "foo.txt", "a\nb\nc\n");
+    writeFile(destinationWorkdir, "foo.txt", "a\nb\nc\n");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(e).hasMessageThat().contains("origin: foo.txt");
+    assertThat(Files.readSymbolicLink(originWorkdir.resolve("foo.txt")).toString())
+        .isEqualTo("/nonexistent/foo.txt");
+    assertThat(Files.exists(destinationWorkdir.resolve("foo.txt"))).isTrue();
+  }
+
+  @Test
+  public void testDestinationOnlyFile_originDirSymlinkOutside_listsPathsRegardlessOfExistence()
+      throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    writeFile(outside, "present.txt", "outside content");
+    Files.createSymbolicLink(originWorkdir.resolve("dir"), outside);
+    writeFile(destinationWorkdir, "dir/present.txt", "destination only stuff");
+    writeFile(destinationWorkdir, "dir/missing.txt", "destination only stuff");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () ->
+                underTest.mergeImport(
+                    originWorkdir,
+                    destinationWorkdir,
+                    baselineWorkdir,
+                    diffToolWorkdir,
+                    glob,
+                    packagePath));
+
+    assertThat(Files.readString(outside.resolve("present.txt"))).isEqualTo("outside content");
+    assertThat(Files.exists(outside.resolve("missing.txt"))).isFalse();
+    // The escape check runs before exists(), so whether the outside path exists doesn't show.
+    assertThat(e).hasMessageThat().contains("origin: dir/missing.txt");
+    assertThat(e).hasMessageThat().contains("origin: dir/present.txt");
   }
 
   private Path createDir(Path parent, String name) throws IOException {

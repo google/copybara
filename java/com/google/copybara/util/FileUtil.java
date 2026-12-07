@@ -36,6 +36,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
@@ -43,7 +44,9 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -558,6 +561,82 @@ public final class FileUtil {
     return new ResolvedSymlink(
         path,
         broken ? ResolvedSymlink.TargetLocation.BROKEN : ResolvedSymlink.TargetLocation.INSIDE);
+  }
+
+  /**
+   * Returns whether accessing {@code path} would follow a symlink out of {@code root}.
+   *
+   * <p>Checks {@code path} if it exists, or else its nearest existing ancestor, so it also covers
+   * paths that are about to be created. A dangling symlink counts as outside, because there's no
+   * way to tell where a write through it would land. {@code root} must exist.
+   *
+   * <p>{@code path} must not contain {@code ..} segments. Removing them lexically would drop the
+   * symlink before them ({@code link/..}), but the OS resolves {@code link} first, so the check
+   * could pass for a path that the OS resolves somewhere else.
+   *
+   * @throws IllegalArgumentException if {@code path} contains a {@code ..} segment
+   */
+  public static boolean resolvesOutsideRoot(Path root, Path path) throws IOException {
+    for (Path segment : path) {
+      checkArgument(!segment.toString().equals(".."), "Path must not contain '..': %s", path);
+    }
+    Path realRoot = root.toRealPath();
+    Path existing = path.toAbsolutePath().normalize();
+    while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+      existing = existing.getParent();
+    }
+    if (existing == null) {
+      return true;
+    }
+    try {
+      return !existing.toRealPath().startsWith(realRoot);
+    } catch (NoSuchFileException e) {
+      return true;
+    }
+  }
+
+  /**
+   * Checks many paths under the same root with {@link #resolvesOutsideRoot}. Results are cached
+   * per parent directory because many files share a parent.
+   *
+   * <p>Unlike {@link #resolveSymlink}, this also catches a symlinked parent directory (e.g. {@code
+   * dir -> /outside} when writing {@code dir/new.txt}), not only a symlink at the path itself.
+   */
+  public static final class SymlinkEscapeChecker {
+
+    private final Path root;
+    private final Map<Path, Boolean> parentEscapesCache = new HashMap<>();
+
+    public SymlinkEscapeChecker(Path root) {
+      this.root = checkNotNull(root);
+    }
+
+    public Path getRoot() {
+      return root;
+    }
+
+    /**
+     * Returns whether accessing {@code path} would follow a symlink out of the root. An existing
+     * symlink at {@code path}, or a path with no parent (the filesystem root), is checked directly;
+     * otherwise the cached result for its parent dir is used. The root must exist when this is
+     * called.
+     *
+     * @throws IllegalArgumentException if {@code path} contains a {@code ..} segment
+     */
+    public boolean escapes(Path path) throws IOException {
+      // Absolute so relative paths have a parent. Not normalized: resolvesOutsideRoot rejects '..'.
+      Path absolute = path.toAbsolutePath();
+      Path parent = absolute.getParent();
+      if (parent == null || Files.isSymbolicLink(absolute)) {
+        return resolvesOutsideRoot(root, absolute);
+      }
+      Boolean cached = parentEscapesCache.get(parent);
+      if (cached == null) {
+        cached = resolvesOutsideRoot(root, parent);
+        parentEscapesCache.put(parent, cached);
+      }
+      return cached;
+    }
   }
 
   /**

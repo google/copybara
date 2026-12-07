@@ -174,4 +174,26 @@ public final class ExtractUtilTest {
 
     assertThat(thrown).hasMessageThat().contains("Zip entry is outside of the target dir");
   }
+
+  @Test
+  public void testExtractArchive_symlinkInTargetDir() throws Exception {
+    Path maliciousZip = testFolder.resolve("symlink.zip");
+    try (ZipOutputStream zipOs = new ZipOutputStream(Files.newOutputStream(maliciousZip))) {
+      zipOs.putNextEntry(new ZipEntry("link/evil.txt"));
+      zipOs.write("evil content".getBytes(UTF_8));
+      zipOs.closeEntry();
+    }
+    Path outside = Files.createDirectories(testFolder.resolve("outside"));
+    Path outputPath = Files.createDirectories(testFolder.resolve("output_symlink"));
+    Files.createSymbolicLink(outputPath.resolve("link"), outside);
+
+    InputStream is = Files.newInputStream(maliciousZip);
+    IOException thrown =
+        assertThrows(
+            IOException.class,
+            () -> ExtractUtil.extractArchive(is, outputPath, ExtractType.ZIP, null));
+
+    assertThat(thrown).hasMessageThat().contains("through a symlink");
+    assertThat(Files.exists(outside.resolve("evil.txt"))).isFalse();
+  }
 }
