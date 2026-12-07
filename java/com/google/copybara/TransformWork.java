@@ -114,6 +114,7 @@ public final class TransformWork extends CheckoutFileSystem
   private final ResourceSupplier<DestinationReader> destinationReader;
   @Nullable private final DestinationInfo destinationInfo;
   @Nullable private final LazyResourceLoader<JjRepository> jjRepo;
+  @Nullable private final Glob destinationFiles;
   private final String mode;
 
   public TransformWork(
@@ -144,6 +145,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         /* destinationInfo= */ null,
         /* jjRepo= */ null,
+        /* destinationFiles= */ null,
         mode);
   }
 
@@ -164,6 +166,7 @@ public final class TransformWork extends CheckoutFileSystem
       ResourceSupplier<DestinationReader> destinationReader,
       @Nullable DestinationInfo destinationInfo,
       @Nullable LazyResourceLoader<JjRepository> jjRepo,
+      @Nullable Glob destinationFiles,
       String mode) {
     super(checkoutDir);
     this.metadata = Preconditions.checkNotNull(metadata);
@@ -181,6 +184,7 @@ public final class TransformWork extends CheckoutFileSystem
     this.destinationReader = Preconditions.checkNotNull(destinationReader);
     this.destinationInfo = destinationInfo;
     this.jjRepo = jjRepo;
+    this.destinationFiles = destinationFiles;
     this.mode = mode;
   }
 
@@ -609,6 +613,12 @@ public final class TransformWork extends CheckoutFileSystem
     return currentRev;
   }
 
+  /** Returns the origin revision of the previous migration, or {@code null} if there is none. */
+  @Nullable
+  public Revision getLastRev() {
+    return lastRev;
+  }
+
   public boolean isInsideExplicitTransform() {
     return insideExplicitTransform;
   }
@@ -634,6 +644,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -664,6 +675,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -687,6 +699,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -709,6 +722,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -732,6 +746,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -754,6 +769,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -776,6 +792,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -797,6 +814,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         newDestinationInfo,
         jjRepo,
+        destinationFiles,
         mode);
   }
 
@@ -826,6 +844,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationReader,
         destinationInfo,
         jjRepoLoader,
+        destinationFiles,
         mode);
   }
 
@@ -838,6 +857,44 @@ public final class TransformWork extends CheckoutFileSystem
   public JjRepository getJjRepository() throws RepoException, ValidationException {
     checkCondition(jjRepo != null, "jj repository is not available in this context.");
     return jjRepo.load(console);
+  }
+
+  /**
+   * Creates a clone of this transform work that exposes the workflow's {@code destination_files}
+   * glob to transformations that need to read the matching destination baseline files.
+   */
+  public TransformWork withDestinationFiles(Glob destinationFiles) {
+    Preconditions.checkNotNull(destinationFiles);
+    return new TransformWork(
+        getCheckoutDir(),
+        metadata,
+        changes,
+        console,
+        migrationInfo,
+        resolvedReference,
+        treeState,
+        insideExplicitTransform,
+        lastRev,
+        currentRev,
+        skylarkTransformParams,
+        originApi,
+        destinationApi,
+        destinationReader,
+        destinationInfo,
+        jjRepo,
+        destinationFiles,
+        mode);
+  }
+
+  /**
+   * Returns the workflow's {@code destination_files} glob.
+   *
+   * @throws ValidationException if the destination files were not configured for this work context
+   */
+  public Glob getDestinationFiles() throws ValidationException {
+    checkCondition(
+        destinationFiles != null, "destination_files are not available in this context.");
+    return destinationFiles;
   }
 
   /**

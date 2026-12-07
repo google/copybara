@@ -677,7 +677,8 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
               .withLastRev(lastRev)
               .withCurrentRev(rev)
               .withDestinationInfo(writer.getDestinationInfo())
-              .withJjRepository(jjRepo);
+              .withJjRepository(jjRepo)
+              .withDestinationFiles(getDestinationFiles());
       transformWork.addLabel(
           COPYBARA_CONFIG_PATH_LABEL, getWorkflow().getMainConfigFile().getIdentifier(), "=", true);
       transformWork.addLabel(COPYBARA_WORKFLOW_NAME_LABEL, getWorkflow().getName(), "=", true);
@@ -1188,7 +1189,8 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
               .withLastRev(lastRev)
               .withCurrentRev(baseline)
               .withDestinationInfo(writer.getDestinationInfo())
-              .withJjRepository(jjRepo);
+              .withJjRepository(jjRepo)
+              .withDestinationFiles(getDestinationFiles());
       baselineTransformWork.addLabel(
           COPYBARA_CONFIG_PATH_LABEL, getWorkflow().getMainConfigFile().getIdentifier(), "=", true);
       baselineTransformWork.addLabel(

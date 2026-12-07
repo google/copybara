@@ -40,6 +40,7 @@ import com.google.copybara.testing.SkylarkTestExecutor;
 import com.google.copybara.testing.TransformWorks;
 import com.google.copybara.transform.ExplicitReversal;
 import com.google.copybara.util.FileUtil;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.Message.MessageType;
 import com.google.copybara.util.console.testing.TestingConsole;
 import java.io.IOException;
@@ -1440,6 +1441,28 @@ transformation = core.transform([test])
     assertThat(work.withConsole(new TestingConsole()).getJjRepository()).isSameInstanceAs(repo);
     assertThat(work.withParams(Dict.empty()).getJjRepository()).isSameInstanceAs(repo);
     assertThat(work.insideExplicitTransform().getJjRepository()).isSameInstanceAs(repo);
+  }
+
+  @Test
+  public void getDestinationFiles_notConfigured_throwsValidationException() {
+    TransformWork work = TransformWorks.of(workdir, "test", console);
+
+    ValidationException e = assertThrows(ValidationException.class, work::getDestinationFiles);
+    assertThat(e).hasMessageThat().contains("destination_files are not available in this context");
+  }
+
+  @Test
+  public void withDestinationFiles_preservedAcrossCopies() throws Exception {
+    Glob destinationFiles = Glob.createGlob(ImmutableList.of("foo/**"));
+    TransformWork work =
+        TransformWorks.of(workdir, "test", console).withDestinationFiles(destinationFiles);
+
+    assertThat(work.withConsole(new TestingConsole()).getDestinationFiles())
+        .isSameInstanceAs(destinationFiles);
+    assertThat(work.withParams(Dict.empty()).getDestinationFiles())
+        .isSameInstanceAs(destinationFiles);
+    assertThat(work.insideExplicitTransform().getDestinationFiles())
+        .isSameInstanceAs(destinationFiles);
   }
 
   /** Returns a {@link JjRepository} that is never initialized on disk; no jj binary is needed. */

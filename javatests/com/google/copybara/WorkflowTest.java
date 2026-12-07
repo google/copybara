@@ -4745,6 +4745,51 @@ public class WorkflowTest {
     public void useJjRepo(TransformWork work) throws RepoException, ValidationException {
       assertThat(work.getJjRepository()).isSameInstanceAs(work.getJjRepository());
     }
+
+    @SuppressWarnings("unused")
+    @StarlarkMethod(
+        name = "print_destination_files",
+        documented = false,
+        doc = "Prints the workflow's destination_files glob.",
+        parameters = {@Param(name = "ctx")})
+    public void printDestinationFiles(TransformWork work) throws ValidationException {
+      work.getConsole().info("destination_files: " + work.getDestinationFiles());
+    }
+  }
+
+  @Test
+  public void mergeImport_baselineTransformWork_hasDestinationFiles() throws Exception {
+    skylark =
+        new SkylarkTestExecutor(options).withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    mergeImport =
+        """
+        core.merge_import_config(
+          package_path = "",
+        )\
+        """;
+    transformations = ImmutableList.of();
+    Workflow<?, ?> workflow = skylarkWorkflowInDirectory("default", SQUASH, "dir/");
+    Path testDir = Files.createTempDirectory("baseline");
+
+    Path o1 = Files.createDirectories(testDir.resolve("o1"));
+    writeFile(o1, "dir/foo.txt", "foo");
+    origin.addChange(0, o1, "change 1", /* matchesGlob= */ true);
+    workflow.run(workdir, ImmutableList.of("HEAD"));
+
+    // The second import uses the first origin change as the merge_import baseline, so the
+    // transformations also run on a baseline checkout.
+    transformations =
+        ImmutableList.of("lambda ctx: dynamic_test.print_destination_files(ctx)");
+    workflow = skylarkWorkflowInDirectory("default", SQUASH, "dir/");
+    Path o2 = Files.createDirectories(testDir.resolve("o2"));
+    writeFile(o2, "dir/foo.txt", "foofoo");
+    origin.addChange(1, o2, "change 2", /* matchesGlob= */ true);
+    workflow.run(workdir, ImmutableList.of("HEAD"));
+
+    console()
+        .assertThat()
+        .onceInLog(
+            MessageType.INFO, "Migrating baseline for diff: destination_files: .*");
   }
 
   @Test
