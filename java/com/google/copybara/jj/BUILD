@@ -21,6 +21,7 @@ package(default_visibility = ["//visibility:public"])
 CORE = [
     "CliJjRepository.java",
     "JjRepository.java",
+    "JjRepositoryHandle.java",
 ]
 
 JAVACOPTS = [

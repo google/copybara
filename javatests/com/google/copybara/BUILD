@@ -200,8 +200,6 @@ all_tests(
         "//java/com/google/copybara/git:core",
         "//java/com/google/copybara/git:environment",
         "//java/com/google/copybara/hg",
-        "//java/com/google/copybara/jj",
-        "//java/com/google/copybara/jj:core",
         "//java/com/google/copybara/monitor",
         "//java/com/google/copybara/remotefile",
         "//java/com/google/copybara/revision",

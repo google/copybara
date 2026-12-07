@@ -37,6 +37,7 @@ java_library(
         "//third_party:jsr305",
         "//third_party:junit",
         "//third_party:mockito",
+        "//third_party:starlark",
         "//third_party:truth",
     ],
 )
@@ -57,6 +58,7 @@ all_tests(
         "//java/com/google/copybara/util/console",
         "//java/com/google/copybara/util/console/testing",
         "//third_party:mockito",
+        "//third_party:starlark",
         "//third_party:truth",
     ],
 )

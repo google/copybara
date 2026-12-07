@@ -83,6 +83,7 @@ import com.google.copybara.monitor.EventMonitor.ChangeMigrationFinishedEvent;
 import com.google.copybara.remotefile.HttpStreamFactory;
 import com.google.copybara.revision.Change;
 import com.google.copybara.revision.Revision;
+import com.google.copybara.testing.CountingJjOptions;
 import com.google.copybara.testing.DummyOrigin;
 import com.google.copybara.testing.DummyRevision;
 import com.google.copybara.testing.FileSubjects;
@@ -666,6 +667,186 @@ public class WorkflowTest {
     console()
         .assertThat()
         .onceInLog(MessageType.VERBOSE, "Initializing jj repository at .*/jj_repo");
+  }
+
+  @Test
+  public void jjRepo_iterativeThreeRevisions_opensAndClosesThreeTimes() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    options.jj = jjOptions;
+    options.workflowOptions.lastRevision = "0";
+    origin
+        .singleFileChange(0, "base", "foo.txt", "0")
+        .singleFileChange(1, "one", "foo.txt", "1")
+        .singleFileChange(2, "two", "foo.txt", "2")
+        .singleFileChange(3, "three", "foo.txt", "3");
+    SkylarkTestExecutor exec = skylark.withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    Workflow<?, ?> workflow =
+        (Workflow<?, ?>)
+            exec.loadConfig(
+                    """
+                    def use_jj(ctx):
+                      dynamic_test.use_jj_repo(ctx)
+
+                    core.workflow(
+                        name = 'default',
+                        authoring = %s,
+                        origin = testing.origin(),
+                        destination = testing.destination(),
+                        mode = 'ITERATIVE',
+                        transformations = [use_jj, use_jj],
+                    )
+                    """
+                        .formatted(authoring))
+                .getMigration("default");
+
+    workflow.run(workdir, ImmutableList.of("3"));
+
+    assertThat(destination.processed).hasSize(3);
+    assertThat(jjOptions.opens.get()).isEqualTo(3);
+    assertThat(jjOptions.closes.get()).isEqualTo(3);
+  }
+
+  @Test
+  public void jjRepo_nonJjConfig_opensZeroAndClosesZero() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    options.jj = jjOptions;
+    options.workflowOptions.lastRevision = "0";
+    origin
+        .singleFileChange(0, "base", "foo.txt", "0")
+        .singleFileChange(1, "one", "foo.txt", "1")
+        .singleFileChange(2, "two", "foo.txt", "2");
+    Workflow<?, ?> workflow =
+        (Workflow<?, ?>)
+            skylark
+                .loadConfig(
+                    """
+                    core.workflow(
+                        name = 'default',
+                        authoring = %s,
+                        origin = testing.origin(),
+                        destination = testing.destination(),
+                        mode = 'ITERATIVE',
+                        transformations = [],
+                    )
+                    """
+                        .formatted(authoring))
+                .getMigration("default");
+
+    workflow.run(workdir, ImmutableList.of("2"));
+
+    assertThat(destination.processed).hasSize(2);
+    assertThat(jjOptions.opens.get()).isEqualTo(0);
+    assertThat(jjOptions.closes.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void jjRepo_closeFailure_failsBeforeDestinationWrite() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    jjOptions.closeException = new RepoException("close boom");
+    options.jj = jjOptions;
+    origin.singleFileChange(42, "one commit", "foo.txt", "1");
+    SkylarkTestExecutor exec = skylark.withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    Workflow<?, ?> workflow =
+        (Workflow<?, ?>)
+            exec.loadConfig(
+                    """
+                    def use_jj(ctx):
+                      dynamic_test.use_jj_repo(ctx)
+
+                    core.workflow(
+                        name = 'default',
+                        authoring = %s,
+                        origin = testing.origin(),
+                        destination = testing.destination(),
+                        transformations = [use_jj],
+                    )
+                    """
+                        .formatted(authoring))
+                .getMigration("default");
+
+    RepoException e =
+        assertThrows(RepoException.class, () -> workflow.run(workdir, ImmutableList.of(HEAD)));
+    assertThat(e).hasMessageThat().isEqualTo("close boom");
+    assertThat(destination.processed).isEmpty();
+    assertThat(jjOptions.opens.get()).isEqualTo(1);
+    assertThat(jjOptions.closes.get()).isEqualTo(1);
+  }
+
+  @Test
+  public void jjRepo_checkLastRevState_validationPassOpensItsOwnRepo() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    options.jj = jjOptions;
+    options.workflowOptions.checkLastRevState = true;
+    destination.failOnEmptyChange = true;
+    origin
+        .singleFileChange(0, "base", "foo.txt", "0")
+        .singleFileChange(1, "one", "foo.txt", "1");
+    String config =
+        """
+        def use_jj(ctx):
+          dynamic_test.use_jj_repo(ctx)
+
+        core.workflow(
+            name = 'default',
+            authoring = %s,
+            origin = testing.origin(),
+            destination = testing.destination(),
+            mode = 'SQUASH',
+            transformations = [use_jj],
+        )
+        """
+            .formatted(authoring);
+    SkylarkTestExecutor exec = skylark.withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    // Forced, so the last-rev validation is skipped for the first migration.
+    exec.loadConfig(config).getMigration("default").run(workdir, ImmutableList.of("1"));
+    assertThat(jjOptions.opens.get()).isEqualTo(1);
+
+    origin.singleFileChange(2, "two", "foo.txt", "2");
+    options.setForce(false);
+    options.setLastRevision("1");
+    exec.loadConfig(config).getMigration("default").run(workdir, ImmutableList.of("2"));
+
+    // The validation pass for revision 1 and the migration of revision 2 each open and close
+    // their own repository.
+    assertThat(destination.processed).hasSize(2);
+    assertThat(jjOptions.opens.get()).isEqualTo(3);
+    assertThat(jjOptions.closes.get()).isEqualTo(3);
+  }
+
+  @Test
+  public void jjRepo_closeFailureAfterPrimaryException_suppressedAndPrimaryNotMasked()
+      throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    jjOptions.closeException = new RepoException("close boom");
+    options.jj = jjOptions;
+    origin.singleFileChange(42, "one commit", "foo.txt", "1");
+    SkylarkTestExecutor exec = skylark.withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    Workflow<?, ?> workflow =
+        (Workflow<?, ?>)
+            exec.loadConfig(
+                    """
+                    def use_jj_and_fail(ctx):
+                      dynamic_test.use_jj_repo(ctx)
+                      dynamic_test.throw_repo()
+
+                    core.workflow(
+                        name = 'default',
+                        authoring = %s,
+                        origin = testing.origin(),
+                        destination = testing.destination(),
+                        transformations = [use_jj_and_fail],
+                    )
+                    """
+                        .formatted(authoring))
+                .getMigration("default");
+
+    RepoException e =
+        assertThrows(RepoException.class, () -> workflow.run(workdir, ImmutableList.of(HEAD)));
+    assertThat(e).hasMessageThat().contains("Oh noes");
+    assertThat(e.getSuppressed()).hasLength(1);
+    assertThat(e.getSuppressed()[0]).hasMessageThat().isEqualTo("close boom");
+    assertThat(jjOptions.opens.get()).isEqualTo(1);
+    assertThat(jjOptions.closes.get()).isEqualTo(1);
   }
 
   @Test

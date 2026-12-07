@@ -73,7 +73,7 @@ public final class JjOptionsTest {
     options.jj.committerName = "Bara Kopi";
     options.jj.committerEmail = "bara@kopi.io";
 
-    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console);
+    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console).repo();
 
     assertThat(getRepoConfig(repo, "user.name")).isEqualTo("Bara Kopi");
     assertThat(getRepoConfig(repo, "user.email")).isEqualTo("bara@kopi.io");
@@ -83,7 +83,7 @@ public final class JjOptionsTest {
 
   @Test
   public void createRepo_withoutCommitterOptions_doesNotSetRepoUserAndEmail() throws Exception {
-    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console);
+    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console).repo();
 
     String repoConfig = getRepoScopedConfig(repo);
     assertThat(repoConfig).doesNotContain("user.name");
@@ -92,11 +92,23 @@ public final class JjOptionsTest {
 
   @Test
   public void createRepo_initializesNonColocatedRepo() throws Exception {
-    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console);
+    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console).repo();
 
     assertThat(repo.getRepoDir().toString()).isEqualTo(workdir.resolve("jj_repo").toString());
     assertThat(Files.isDirectory(repo.getRepoDir().resolve(".jj/repo"))).isTrue();
     assertThat(Files.exists(repo.getRepoDir().resolve(".git"))).isFalse();
+  }
+
+  @Test
+  public void createRepo_closeIsNoOp() throws Exception {
+    CliJjRepository repo;
+    try (JjRepositoryHandle handle = options.jj.createRepo(workdir, console)) {
+      repo = (CliJjRepository) handle.repo();
+    }
+
+    // The repository is still on disk and usable after the handle is closed.
+    assertThat(Files.isDirectory(repo.getRepoDir().resolve(".jj/repo"))).isTrue();
+    repo.simpleCommand("--no-pager", "--color=never", "status");
   }
 
   private static String getRepoConfig(CliJjRepository repo, String name) throws RepoException {

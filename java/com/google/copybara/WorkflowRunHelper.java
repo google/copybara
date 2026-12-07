@@ -624,6 +624,31 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
         @Nullable O changeIdentityRevision,
         @Nullable O originBaselineForPrune)
         throws IOException, RepoException, ValidationException {
+      try (LazyJjRepository jjRepo = createJjRepoLoader()) {
+        return doMigrateWithJjRepo(
+            rev,
+            lastRev,
+            processConsole,
+            metadata,
+            changes,
+            destinationBaseline,
+            changeIdentityRevision,
+            originBaselineForPrune,
+            jjRepo);
+      }
+    }
+
+    private ImmutableList<DestinationEffect> doMigrateWithJjRepo(
+        O rev,
+        @Nullable O lastRev,
+        Console processConsole,
+        Metadata metadata,
+        Changes changes,
+        @Nullable Baseline<O> destinationBaseline,
+        @Nullable O changeIdentityRevision,
+        @Nullable O originBaselineForPrune,
+        LazyJjRepository jjRepo)
+        throws IOException, RepoException, ValidationException {
       Path checkoutDir = workdir.resolve(ConsistencyFile.CHECKOUT_DIR_NAME);
       try (ProfilerTask ignored = profiler().start("prepare_workdir")) {
         processConsole.progress("Cleaning working directory");
@@ -649,7 +674,6 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
       // Lazy loading to avoid running afoul of checks unless the instance is actually used.
       LazyResourceLoader<Endpoint> originApi = c -> reader.getFeedbackEndPoint(c);
       LazyResourceLoader<Endpoint> destinationApi = c -> writer.getFeedbackEndPoint(c);
-      LazyResourceLoader<JjRepository> jjRepo = createJjRepoLoader();
       ResourceSupplier<DestinationReader> destinationReader = () ->
           writer.getDestinationReader(console, destinationBaseline, checkoutDir);
       metadata =
@@ -871,6 +895,10 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
               .withIdentity(
                   getWorkflow().getMigrationIdentity(changeIdentityRevision, transformWork))
               .withApprovalsProvider(getWorkflow().getOrigin().getApprovalsProvider());
+
+      // The jj repository is only used by transformations, so release it before writing. A close
+      // failure then fails the migration before anything reaches the destination.
+      jjRepo.close();
 
       ImmutableList<DestinationEffect> result;
       try (ProfilerTask ignored =
@@ -1276,9 +1304,14 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
       }
     }
 
-    private LazyResourceLoader<JjRepository> createJjRepoLoader() {
-      return LazyResourceLoader.memoized(
-          loaderConsole -> getWorkflow().getJjOptions().createRepo(workdir, loaderConsole));
+    /**
+     * Returns a loader for a new jj repository. Each {@code doMigrate} call, including the
+     * check_last_rev_state validation pass, owns its own repository: {@code doMigrate} deletes
+     * {@code workdir} first, and remote backends pin the repository to the destination state when
+     * it is opened.
+     */
+    private LazyJjRepository createJjRepoLoader() {
+      return new LazyJjRepository(getWorkflow().getJjOptions(), workdir);
     }
 
     private void copyForReverseCheck(Path from, Path to) throws IOException, ValidationException {
@@ -1305,16 +1338,18 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
     LazyResourceLoader<Endpoint> destinationApi =
         c -> getDestinationWriter().getFeedbackEndPoint(c);
 
-    return migrator.checkoutBaselineAndTransform(
-        ConsistencyFile.PREMERGE_DIR_NAME,
-        lastRev,
-        new Metadata("foo", new Author("foo", "foo@foo.com"), ImmutableSetMultimap.of()),
-        currentRev,
-        console,
-        originApi,
-        destinationApi,
-        migrator.createJjRepoLoader(),
-        destinationBaseline);
+    try (LazyJjRepository jjRepo = migrator.createJjRepoLoader()) {
+      return migrator.checkoutBaselineAndTransform(
+          ConsistencyFile.PREMERGE_DIR_NAME,
+          lastRev,
+          new Metadata("foo", new Author("foo", "foo@foo.com"), ImmutableSetMultimap.of()),
+          currentRev,
+          console,
+          originApi,
+          destinationApi,
+          jjRepo,
+          destinationBaseline);
+    }
   }
 
   /**

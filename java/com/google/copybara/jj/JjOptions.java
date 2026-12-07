@@ -52,8 +52,11 @@ public class JjOptions implements Option {
     this.generalOptions = Preconditions.checkNotNull(generalOptions);
   }
 
-  /** Creates and initializes a local {@link JjRepository} in a subdirectory of {@code workdir}. */
-  public JjRepository createRepo(Path workdir, Console console) throws RepoException {
+  /**
+   * Creates and initializes a local {@link JjRepository} in a subdirectory of {@code workdir},
+   * returning a closeable handle to it.
+   */
+  public JjRepositoryHandle createRepo(Path workdir, Console console) throws RepoException {
     Preconditions.checkNotNull(workdir);
     Preconditions.checkNotNull(console);
 
@@ -61,7 +64,7 @@ public class JjOptions implements Option {
     console.verboseFmt("Initializing jj repository at %s", repoDir);
     CliJjRepository repo = newRepo(repoDir);
     initRepo(repo);
-    return repo;
+    return JjRepositoryHandle.unowned(repo);
   }
 
   /** Instantiates an uninitialized {@link CliJjRepository} rooted at {@code repoDir}. */

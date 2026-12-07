@@ -26,12 +26,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.common.hash.Hashing;
 import com.google.copybara.CommandEnv;
 import com.google.copybara.ConfigLoader;
 import com.google.copybara.Destination.PatchRegenerator;
 import com.google.copybara.DestinationReader;
 import com.google.copybara.ModuleSet;
+import com.google.copybara.TransformWork;
 import com.google.copybara.WriterContext;
 import com.google.copybara.config.Config;
 import com.google.copybara.config.ConfigFile;
@@ -39,6 +41,7 @@ import com.google.copybara.config.PathBasedConfigFile;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
 import com.google.copybara.revision.Revision;
+import com.google.copybara.testing.CountingJjOptions;
 import com.google.copybara.testing.DummyOrigin;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.testing.RecordsProcessCallDestination;
@@ -59,6 +62,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
+import net.starlark.java.annot.Param;
+import net.starlark.java.annot.StarlarkBuiltin;
+import net.starlark.java.annot.StarlarkMethod;
+import net.starlark.java.eval.StarlarkValue;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -1976,5 +1983,66 @@ public class RegenerateCmdTest {
     assertThat(patchContent).contains("-foo");
     assertThat(patchContent).contains("+bar");
     assertThat(patchContent).doesNotContain("TOKEN");
+  }
+
+  @Test
+  public void testImportBaseline_closeFailureAfterPrimaryException_suppressed() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    jjOptions.closeException = new RepoException("close boom");
+    options.jj = jjOptions;
+    skylark = skylark.withStaticModules(ImmutableSet.of(JjRegenTestModule.class));
+    setupTarget("bar");
+    origin.singleFileChange(0, "foo description", "asdf.txt", "foo");
+    when(patchRegenerator.inferImportBaseline(any(), any()))
+        .thenReturn(Optional.of(origin.getLatestChange().asString()));
+    writeDestination("bar", "asdf.txt", "bar");
+
+    String config =
+        """
+        def _use_jj_and_fail(ctx):
+          jj_regen_test.use_jj_repo(ctx)
+          jj_regen_test.throw_repo()
+
+        core.workflow(
+            name = 'default',
+            origin = testing.origin(),
+            origin_files = glob(['**']),
+            destination = testing.destination(),
+            mode = 'SQUASH',
+            authoring = authoring.pass_thru('example <example@example.com>'),
+            merge_import = core.merge_import_config(package_path = ''),
+            transformations = [core.dynamic_transform(_use_jj_and_fail)],
+        )
+        """;
+    RegenerateCmd cmd = getCmd(config);
+    CommandEnv commandEnv =
+        prepAndGetCommandEnv(ImmutableList.of(testRoot.resolve("copy.bara.sky").toString()), cmd);
+
+    RepoException e = assertThrows(RepoException.class, () -> cmd.run(commandEnv));
+    assertThat(e).hasMessageThat().contains("Oh noes");
+    assertThat(e.getSuppressed()).hasLength(1);
+    assertThat(e.getSuppressed()[0]).hasMessageThat().isEqualTo("close boom");
+    assertThat(jjOptions.opens.get()).isEqualTo(1);
+    assertThat(jjOptions.closes.get()).isEqualTo(1);
+  }
+
+  @StarlarkBuiltin(name = "jj_regen_test", documented = false, doc = "Test helper for jj regen.")
+  public static class JjRegenTestModule implements StarlarkValue {
+
+    @SuppressWarnings("unused")
+    @StarlarkMethod(
+        name = "use_jj_repo",
+        documented = false,
+        doc = "Loads the workflow's jj repository.",
+        parameters = {@Param(name = "ctx")})
+    public void useJjRepo(TransformWork work) throws RepoException, ValidationException {
+      assertThat(work.getJjRepository()).isSameInstanceAs(work.getJjRepository());
+    }
+
+    @SuppressWarnings("unused")
+    @StarlarkMethod(name = "throw_repo", documented = false, doc = "Throw repo exception.")
+    public void throwRepoException() throws RepoException {
+      throw new RepoException("Oh noes");
+    }
   }
 }
