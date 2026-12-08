@@ -28,7 +28,7 @@ import com.google.copybara.approval.UserPredicate;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
 import com.google.copybara.git.github.api.Review;
-import com.google.copybara.git.github.util.GitHubHost;
+import com.google.copybara.git.github.util.GitHubIdentifier;
 import com.google.copybara.util.console.Console;
 import java.util.Collection;
 import java.util.function.Function;
@@ -38,21 +38,18 @@ import javax.annotation.Nullable;
 public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
   private static final FluentLogger logger = FluentLogger.forEnclosingClass();
   GitHubOptions githubOptions;
-  GitHubHost githubHost;
   GitHubSecuritySettingsValidator securitySettingsValidator;
   GitHubUserApprovalsValidator userApprovalsValidator;
   @Nullable private final CredentialFileHandler creds;
 
   public GitHubPreSubmitApprovalsProvider(
       GitHubOptions githubOptions,
-      GitHubHost githubHost,
       GitHubSecuritySettingsValidator securitySettingsValidator,
       GitHubUserApprovalsValidator userApprovalsValidator,
       @Nullable CredentialFileHandler creds) {
     this.githubOptions = githubOptions;
     this.securitySettingsValidator = securitySettingsValidator;
     this.userApprovalsValidator = userApprovalsValidator;
-    this.githubHost = githubHost;
     this.creds = creds;
   }
 
@@ -78,8 +75,8 @@ public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
     }
 
     String sampleUrl = Iterables.getLast(changes).getChange().getRevision().getUrl();
-    String org = githubHost.getUserNameFromUrl(sampleUrl);
-    String projectId = githubHost.getProjectNameFromUrl(sampleUrl);
+    GitHubIdentifier gitHubIdentifier = GitHubOptions.parseGitHubIdentifier(sampleUrl);
+    String org = gitHubIdentifier.getOwnerOrOrganizationName();
 
     ImmutableList<ChangeWithApprovals> approvalsInProgress = changes;
 
@@ -147,7 +144,7 @@ public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
             .addAll(
                 tryPresubmitUserValidation(
                     preSubmitChanges,
-                    projectId,
+                    gitHubIdentifier,
                     Integer.parseInt(prNumber),
                     prHeadSha,
                     prAuthor,
@@ -180,7 +177,7 @@ public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
    *
    * @param presubmitChanges the presubmit changes to do user validation on. If this function fails,
    *     the return value will default to this.
-   * @param projectId the org/repo identifier that hosts the pull request e.g. "google/copybara"
+   * @param gitHubIdentifier identifier for the repository that hosts the pull request
    * @param prNumber the pull request number
    * @param prHeadSha the 40 character git commit sha of the pull request HEAD commit
    * @param author the author of pull request #{@code prNumber}
@@ -188,7 +185,7 @@ public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
    */
   public ImmutableList<ChangeWithApprovals> tryPresubmitUserValidation(
       ImmutableList<ChangeWithApprovals> presubmitChanges,
-      String projectId,
+      GitHubIdentifier gitHubIdentifier,
       int prNumber,
       String prHeadSha,
       String author,
@@ -199,8 +196,13 @@ public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
     try {
       reviews =
           this.githubOptions
-              .newGitHubRestApi(githubHost.getHost(), projectId, null, creds, console)
-              .getReviews(projectId, prNumber);
+              .newGitHubRestApi(
+                  gitHubIdentifier.getHostName(),
+                  gitHubIdentifier.getPath(),
+                  null,
+                  creds,
+                  console)
+              .getReviews(gitHubIdentifier.getPath(), prNumber);
     } catch (RepoException | ValidationException e) {
       console.warnFmt(
           "Could not do presubmit changes validation with"

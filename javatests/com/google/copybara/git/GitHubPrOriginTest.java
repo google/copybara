@@ -56,6 +56,10 @@ import com.google.copybara.Origin.Baseline;
 import com.google.copybara.Origin.Reader;
 import com.google.copybara.Origin.Reader.ChangesResponse;
 import com.google.copybara.Workflow;
+import com.google.copybara.approval.ApprovalsProvider.ApprovalsResult;
+import com.google.copybara.approval.ChangeWithApprovals;
+import com.google.copybara.approval.StatementPredicate;
+import com.google.copybara.approval.UserPredicate;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.authoring.Authoring;
 import com.google.copybara.authoring.Authoring.AuthoringMappingMode;
@@ -82,6 +86,8 @@ import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -1661,6 +1667,98 @@ public class GitHubPrOriginTest {
             """);
     assertThat(prOrigin.getApprovalsProvider())
         .isInstanceOf(GitHubPreSubmitApprovalsProvider.class);
+  }
+
+  @Test
+  public void testApprovalsProviderBinding_forCustomHostGitHubPreSubmitOrigin() throws Exception {
+    String customHost = "ghop.example.com";
+    String customUrl = "https://" + customHost + "/google/copybara";
+    Path credentialsFile = Files.createTempFile("credentials", "test");
+    Files.writeString(credentialsFile, "https://user:SECRET@" + customHost + "\n");
+    options.git.credentialHelperStorePath = credentialsFile.toString();
+    gitUtil.mockApi(
+        eq("GET"),
+        eq("https://" + customHost + "/api/v3/orgs/google"),
+        mockResponse("{\"two_factor_requirement_enabled\":true}"));
+    gitUtil.mockApi(
+        eq("GET"),
+        eq("https://" + customHost + "/api/v3/repos/google/copybara/pulls/1/reviews?per_page=100"),
+        mockResponse(
+            """
+            [
+              {
+                "user": {
+                  "login": "copybarareviewer"
+                },
+                "state": "APPROVED",
+                "commit_id": "3368ee55bcad7df67a18b588144e0888d6fa93ac"
+              }
+            ]
+            """));
+
+    GitHubPrOrigin prOrigin =
+        skylark.eval(
+            "result",
+            String.format(
+                """
+                result = git.github_pr_origin(
+                    url = '%s',
+                    github_host_name = '%s'
+                )
+                """,
+                customUrl, customHost));
+
+    assertThat(prOrigin.getApprovalsProvider())
+        .isInstanceOf(GitHubPreSubmitApprovalsProvider.class);
+    ImmutableListMultimap<String, String> labels =
+        ImmutableListMultimap.of(
+            GITHUB_BASE_BRANCH_SHA1,
+            "5a4c8dae133a7e12407449296b06a9a4f09443d3",
+            GITHUB_BASE_BRANCH,
+            "main",
+            GITHUB_PR_NUMBER_LABEL,
+            "1",
+            GITHUB_PR_HEAD_SHA,
+            "3368ee55bcad7df67a18b588144e0888d6fa93ac",
+            GITHUB_PR_USER,
+            "copybaraauthor");
+    GitRevision revision =
+        new GitRevision(
+            repo(),
+            "3368ee55bcad7df67a18b588144e0888d6fa93ac",
+            "reviewRef_unused",
+            "main",
+            labels,
+            customUrl);
+    ChangeWithApprovals change =
+        new ChangeWithApprovals(
+            new Change<>(
+                revision,
+                new Author("copybarauser", "copybarauser@example.com"),
+                "placeholder message",
+                ZonedDateTime.now(ZoneId.of("America/Los_Angeles")),
+                ImmutableListMultimap.of()));
+    ApprovalsResult result =
+        prOrigin.getApprovalsProvider().computeApprovals(ImmutableList.of(change), null, console);
+    assertThat(Iterables.getOnlyElement(result.getChanges()).getPredicates())
+        .containsExactly(
+            new StatementPredicate(
+                GitHubSecuritySettingsValidator.TWO_FACTOR_PREDICATE_TYPE,
+                "Whether the organization that the change originated from has two factor"
+                    + " authentication requirement enabled.",
+                customUrl),
+            new UserPredicate(
+                "copybarareviewer",
+                UserPredicate.UserPredicateType.LGTM,
+                customUrl,
+                "GitHub user 'copybarareviewer' approved pull request associated with commit sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac' at HEAD"),
+            new UserPredicate(
+                "copybaraauthor",
+                UserPredicate.UserPredicateType.OWNER,
+                customUrl,
+                "GitHub user 'copybaraauthor' authored change with sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac'."));
   }
 
   @Test

@@ -3632,12 +3632,10 @@ public class GitModule implements LabelsAwareModule, StarlarkValue {
 
   protected ApprovalsProvider githubPreSubmitApprovalsProvider(
       String url, CredentialFileHandler creds) {
-    GitHubHost gitHubHost = new GitHubHost("github.com");
     GeneralOptions generalOptions = options.get(GeneralOptions.class);
     GitHubOptions githubOptions = options.get(GitHubOptions.class);
     return new GitHubPreSubmitApprovalsProvider(
         githubOptions,
-        gitHubHost,
         new GitHubSecuritySettingsValidator(
             githubOptions.newGitHubApiSupplier(url, null, creds),
             generalOptions.console()),
