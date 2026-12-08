@@ -25,6 +25,7 @@ import com.google.copybara.TransformWork;
 import com.google.copybara.Transformation;
 import com.google.copybara.TransformationStatus;
 import com.google.copybara.WorkflowOptions;
+import com.google.copybara.WorkflowValidationContext;
 import com.google.copybara.exception.NonReversibleValidationException;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
@@ -157,6 +158,13 @@ public class Sequence implements Transformation {
       throws IOException, ValidationException, RepoException {
     try (ProfilerTask ignored = profiler.start(transform.describe().replace('/', ' '))) {
       return transform.transform(work);
+    }
+  }
+
+  @Override
+  public void validate(WorkflowValidationContext context) throws ValidationException {
+    for (Transformation element : sequence) {
+      element.validate(context);
     }
   }
 

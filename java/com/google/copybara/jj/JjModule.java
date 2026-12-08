@@ -71,7 +71,12 @@ public final class JjModule implements StarlarkValue {
           current output of every transformation. To add or change a transformation, move it out \
           of `transformations` for one migration and then move it back in. This transformation \
           is not reversible, so the workflow needs `reversible_check = False` in \
-          `CHANGE_REQUEST` mode.\
+          `CHANGE_REQUEST` mode.
+
+          Not supported with `merge_import` or `smart_prune`. With `merge_import`, destination \
+          edits next to a patch stop the patch from reversing on the destination files. On \
+          baseline passes (for example, the one `regenerate` runs), the transformations are \
+          applied directly without rebasing.\
           """,
       parameters = {
         @Param(

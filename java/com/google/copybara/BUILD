@@ -113,6 +113,7 @@ BASE_SRCS = [
     "treestate/TreeState.java",
     "treestate/TreeStateUtil.java",
     "WorkflowOptions.java",
+    "WorkflowValidationContext.java",
     "WriterContext.java",
 ]
 

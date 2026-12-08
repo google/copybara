@@ -115,6 +115,7 @@ public final class TransformWork extends CheckoutFileSystem
   @Nullable private final DestinationInfo destinationInfo;
   @Nullable private final LazyResourceLoader<JjRepository> jjRepo;
   @Nullable private final Glob destinationFiles;
+  private final boolean primaryPass;
   private final String mode;
 
   public TransformWork(
@@ -146,6 +147,7 @@ public final class TransformWork extends CheckoutFileSystem
         /* destinationInfo= */ null,
         /* jjRepo= */ null,
         /* destinationFiles= */ null,
+        /* primaryPass= */ true,
         mode);
   }
 
@@ -167,6 +169,7 @@ public final class TransformWork extends CheckoutFileSystem
       @Nullable DestinationInfo destinationInfo,
       @Nullable LazyResourceLoader<JjRepository> jjRepo,
       @Nullable Glob destinationFiles,
+      boolean primaryPass,
       String mode) {
     super(checkoutDir);
     this.metadata = Preconditions.checkNotNull(metadata);
@@ -185,6 +188,7 @@ public final class TransformWork extends CheckoutFileSystem
     this.destinationInfo = destinationInfo;
     this.jjRepo = jjRepo;
     this.destinationFiles = destinationFiles;
+    this.primaryPass = primaryPass;
     this.mode = mode;
   }
 
@@ -645,6 +649,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -676,6 +681,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -700,6 +706,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -723,6 +730,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -747,6 +755,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -770,6 +779,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -793,6 +803,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -815,6 +826,7 @@ public final class TransformWork extends CheckoutFileSystem
         newDestinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -845,6 +857,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepoLoader,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -883,6 +896,7 @@ public final class TransformWork extends CheckoutFileSystem
         destinationInfo,
         jjRepo,
         destinationFiles,
+        primaryPass,
         mode);
   }
 
@@ -895,6 +909,41 @@ public final class TransformWork extends CheckoutFileSystem
     checkCondition(
         destinationFiles != null, "destination_files are not available in this context.");
     return destinationFiles;
+  }
+
+  /**
+   * Creates a clone of this transform work marked as either the primary migration pass or a
+   * secondary pass (such as a baseline pass for smart_prune, merge_import, or regenerate).
+   */
+  public TransformWork withPrimaryPass(boolean primaryPass) {
+    return new TransformWork(
+        getCheckoutDir(),
+        metadata,
+        changes,
+        console,
+        migrationInfo,
+        resolvedReference,
+        treeState,
+        insideExplicitTransform,
+        lastRev,
+        currentRev,
+        skylarkTransformParams,
+        originApi,
+        destinationApi,
+        destinationReader,
+        destinationInfo,
+        jjRepo,
+        destinationFiles,
+        primaryPass,
+        mode);
+  }
+
+  /**
+   * Returns {@code true} if this is the workflow's primary transformation pass, or {@code false}
+   * if it is a secondary pass on a baseline checkout.
+   */
+  public boolean isPrimaryPass() {
+    return primaryPass;
   }
 
   /**

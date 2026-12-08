@@ -6123,6 +6123,8 @@ The checkout directory must use the same layout as the destination (for example,
 
 Because the baseline is rebuilt from the destination, the destination must contain the current output of every transformation. To add or change a transformation, move it out of `transformations` for one migration and then move it back in. This transformation is not reversible, so the workflow needs `reversible_check = False` in `CHANGE_REQUEST` mode.
 
+Not supported with `merge_import` or `smart_prune`. With `merge_import`, destination edits next to a patch stop the patch from reversing on the destination files. On baseline passes (for example, the one `regenerate` runs), the transformations are applied directly without rebasing.
+
 <code><a href="#transformation">transformation</a></code> <code>jj.patch_on_baseline_and_rebase(<a href=#jj.patch_on_baseline_and_rebase.transformations>transformations</a>, <a href=#jj.patch_on_baseline_and_rebase.baseline_reconstruction_method>baseline_reconstruction_method</a>)</code>
 
 

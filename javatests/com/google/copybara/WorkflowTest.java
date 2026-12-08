@@ -5107,6 +5107,183 @@ public class WorkflowTest {
     public void printDestinationFiles(TransformWork work) throws ValidationException {
       work.getConsole().info("destination_files: " + work.getDestinationFiles());
     }
+
+    @SuppressWarnings("unused")
+    @StarlarkMethod(
+        name = "print_primary_pass",
+        documented = false,
+        doc = "Prints whether the workflow is running its primary pass.",
+        parameters = {@Param(name = "ctx")})
+    public void printPrimaryPass(TransformWork work) {
+      work.getConsole().info("is_primary_pass: " + work.isPrimaryPass());
+    }
+  }
+
+  @Test
+  public void mergeImport_baselineTransformWork_isPrimaryPassFalse() throws Exception {
+    skylark =
+        new SkylarkTestExecutor(options).withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    mergeImport =
+        """
+        core.merge_import_config(
+          package_path = "",
+        )\
+        """;
+    transformations = ImmutableList.of();
+    Workflow<?, ?> workflow = skylarkWorkflowInDirectory("default", SQUASH, "dir/");
+    Path testDir = Files.createTempDirectory("baseline");
+
+    Path o1 = Files.createDirectories(testDir.resolve("o1"));
+    writeFile(o1, "dir/foo.txt", "foo");
+    origin.addChange(0, o1, "change 1", /* matchesGlob= */ true);
+    workflow.run(workdir, ImmutableList.of("HEAD"));
+
+    transformations = ImmutableList.of("lambda ctx: dynamic_test.print_primary_pass(ctx)");
+    workflow = skylarkWorkflowInDirectory("default", SQUASH, "dir/");
+    Path o2 = Files.createDirectories(testDir.resolve("o2"));
+    writeFile(o2, "dir/foo.txt", "foofoo");
+    origin.addChange(1, o2, "change 2", /* matchesGlob= */ true);
+    workflow.run(workdir, ImmutableList.of("HEAD"));
+
+    console().assertThat().onceInLog(MessageType.INFO, "^is_primary_pass: true$");
+    console()
+        .assertThat()
+        .onceInLog(MessageType.INFO, "^Migrating baseline for diff: is_primary_pass: false$");
+  }
+
+  @Test
+  public void smartPrune_baselineTransformWork_isPrimaryPassFalse() throws Exception {
+    skylark =
+        new SkylarkTestExecutor(options).withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    smartPrune = true;
+    FileSystem fileSystem = Jimfs.newFileSystem();
+    Path base1 = Files.createTempDirectory(fileSystem.getPath("/"), "base");
+    writeFile(base1, "file.txt", "foo");
+    origin.addChange(
+        0,
+        base1,
+        String.format("Base\n\n%s=42", destination.getLabelNameWhenOrigin()),
+        /* matchesGlob= */ true);
+    Path base2 = Files.createTempDirectory(fileSystem.getPath("/"), "base");
+    writeFile(base2, "file.txt", "bar");
+    origin.addChange(1, base2, "Change", /* matchesGlob= */ true);
+
+    transformations = ImmutableList.of("lambda ctx: dynamic_test.print_primary_pass(ctx)");
+    Workflow<?, ?> workflow = skylarkWorkflow("default", WorkflowMode.CHANGE_REQUEST);
+    workflow.run(workdir, ImmutableList.of("HEAD"));
+
+    console().assertThat().onceInLog(MessageType.INFO, "^is_primary_pass: true$");
+    console()
+        .assertThat()
+        .onceInLog(MessageType.INFO, "^Migrating baseline for diff: is_primary_pass: false$");
+  }
+
+  @Test
+  public void importAndTransformRevision_baselineTransformWork_isPrimaryPassFalse()
+      throws Exception {
+    skylark =
+        new SkylarkTestExecutor(options).withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    Path testDir = Files.createTempDirectory("regen");
+    Path o1 = Files.createDirectories(testDir.resolve("o1"));
+    writeFile(o1, "foo.txt", "foo");
+    origin.addChange(0, o1, "change 1", /* matchesGlob= */ true);
+    transformations = ImmutableList.of("lambda ctx: dynamic_test.print_primary_pass(ctx)");
+    Workflow<?, ?> workflow = skylarkWorkflow("default", SQUASH);
+    DummyRevision rev = origin.resolve(null);
+
+    // skylarkWorkflow returns a wildcard Workflow, but the test origin always produces
+    // DummyRevisions, so the cast is safe.
+    @SuppressWarnings("unchecked")
+    Workflow<DummyRevision, Revision> typedWorkflow = (Workflow<DummyRevision, Revision>) workflow;
+    var _ =
+        typedWorkflow
+            .newRunHelper(workdir, rev, "HEAD", e -> {})
+            .importAndTransformRevision(console(), null, rev, null);
+
+    console()
+        .assertThat()
+        .onceInLog(MessageType.INFO, "^Migrating baseline for diff: is_primary_pass: false$");
+  }
+
+  @Test
+  public void jjPatchOnBaselineAndRebase_withMergeImportBoolean_failsToLoad() {
+    mergeImport = "True";
+    transformations =
+        ImmutableList.of(
+            "jj.patch_on_baseline_and_rebase(transformations = [patch.apply(patches = [])],"
+                + " baseline_reconstruction_method = 'REVERSE_APPLY')");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> skylarkWorkflow("default", SQUASH));
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "jj.patch_on_baseline_and_rebase cannot be used with merge_import. Remove one or the"
+                + " other.");
+  }
+
+  @Test
+  public void jjPatchOnBaselineAndRebase_withMergeImportConfig_failsToLoad() {
+    mergeImport = "core.merge_import_config(package_path = '')";
+    transformations =
+        ImmutableList.of(
+            "jj.patch_on_baseline_and_rebase(transformations = [patch.apply(patches = [])],"
+                + " baseline_reconstruction_method = 'REVERSE_APPLY')");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> skylarkWorkflow("default", SQUASH));
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "jj.patch_on_baseline_and_rebase cannot be used with merge_import. Remove one or the"
+                + " other.");
+  }
+
+  @Test
+  public void jjPatchOnBaselineAndRebase_nestedInCoreTransformWithMergeImport_failsToLoad() {
+    mergeImport = "True";
+    transformations =
+        ImmutableList.of(
+            "core.transform([jj.patch_on_baseline_and_rebase(transformations ="
+                + " [patch.apply(patches = [])], baseline_reconstruction_method ="
+                + " 'REVERSE_APPLY')], reversal ="
+                + " [core.replace('b', 'a')])");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> skylarkWorkflow("default", SQUASH));
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "jj.patch_on_baseline_and_rebase cannot be used with merge_import. Remove one or the"
+                + " other.");
+  }
+
+  @Test
+  public void jjPatchOnBaselineAndRebase_withSmartPrune_failsToLoad() {
+    smartPrune = true;
+    transformations =
+        ImmutableList.of(
+            "jj.patch_on_baseline_and_rebase(transformations = [patch.apply(patches = [])],"
+                + " baseline_reconstruction_method = 'REVERSE_APPLY')");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> skylarkWorkflow("default", WorkflowMode.CHANGE_REQUEST));
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "jj.patch_on_baseline_and_rebase cannot be used with smart_prune. Remove one or the"
+                + " other.");
+  }
+
+  @Test
+  public void nonJjMergeImportConfig_stillLoads() throws Exception {
+    mergeImport = "core.merge_import_config(package_path = '')";
+    transformations = ImmutableList.of("core.replace('a', 'b')");
+
+    Workflow<?, ?> workflow = skylarkWorkflow("default", SQUASH);
+    assertThat(workflow.isMergeImport()).isTrue();
   }
 
   @Test

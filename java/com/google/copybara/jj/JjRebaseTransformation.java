@@ -33,6 +33,7 @@ import com.google.common.io.RecursiveDeleteOption;
 import com.google.copybara.TransformWork;
 import com.google.copybara.Transformation;
 import com.google.copybara.TransformationStatus;
+import com.google.copybara.WorkflowValidationContext;
 import com.google.copybara.exception.NonReversibleValidationException;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
@@ -73,6 +74,9 @@ import net.starlark.java.syntax.Location;
  * <p>The checkout directory must use the same layout as the destination (for example, run this
  * after any {@code core.move} into the destination path) and this should be the last transformation
  * that modifies files, so that V_old matches what the previous migration wrote.
+ *
+ * <p>On a secondary pass ({@link TransformWork#isPrimaryPass()} is false, for example the baseline
+ * pass of regenerate), the transformations are applied directly without rebasing.
  */
 public final class JjRebaseTransformation implements Transformation {
 
@@ -98,6 +102,12 @@ public final class JjRebaseTransformation implements Transformation {
       throws IOException, ValidationException, RepoException {
     Path checkoutDir = work.getCheckoutDir();
     Console console = work.getConsole();
+    if (!work.isPrimaryPass()) {
+      console.info(
+          "jj.patch_on_baseline_and_rebase: non-primary pass, applying transformations without"
+              + " rebasing.");
+      return applyTransformationsDirectly(work);
+    }
     // Read the destination into its own directory first, so that the checkout is only replaced
     // when there is a baseline to rebuild, and so that an untouched copy of the destination files
     // is kept for the round-trip check below.
@@ -118,11 +128,7 @@ public final class JjRebaseTransformation implements Transformation {
         console.info(
             "jj.patch_on_baseline_and_rebase: no destination files, applying transformations"
                 + " without rebasing.");
-        applyAll(work);
-        // Inner transformations may have notified the TreeState; don't let the enclosing
-        // Sequence keep a cache that was built inside this transformation.
-        work.getTreeState().clearCache();
-        return TransformationStatus.success();
+        return applyTransformationsDirectly(work);
       }
 
       upstreamDir = Files.createTempDirectory(checkoutDir.getParent(), "jj_upstream");
@@ -271,6 +277,15 @@ public final class JjRebaseTransformation implements Transformation {
     return Files.mismatch(left, right) == -1;
   }
 
+  private TransformationStatus applyTransformationsDirectly(TransformWork work)
+      throws IOException, ValidationException, RepoException {
+    applyAll(work);
+    // Inner transformations may have notified the TreeState; don't let the enclosing
+    // Sequence keep a cache that was built inside this transformation.
+    work.getTreeState().clearCache();
+    return TransformationStatus.success();
+  }
+
   /**
    * Runs an inner transformation on the checkout directory.
    *
@@ -347,6 +362,20 @@ public final class JjRebaseTransformation implements Transformation {
   private static boolean isEmptyDirectory(Path dir) throws IOException {
     try (Stream<Path> entries = Files.list(dir)) {
       return entries.findAny().isEmpty();
+    }
+  }
+
+  @Override
+  public void validate(WorkflowValidationContext context) throws ValidationException {
+    if (context.smartPrune()) {
+      throw new ValidationException(
+          "jj.patch_on_baseline_and_rebase cannot be used with smart_prune. Remove one or the"
+              + " other.");
+    }
+    if (context.mergeImport()) {
+      throw new ValidationException(
+          "jj.patch_on_baseline_and_rebase cannot be used with merge_import. Remove one or the"
+              + " other.");
     }
   }
 

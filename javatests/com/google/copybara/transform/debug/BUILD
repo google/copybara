@@ -21,6 +21,7 @@ all_tests(
     tags = ["local"],
     tests = ["TransformDebugTest.java"],
     deps = [
+        "//java/com/google/copybara:base",
         "//java/com/google/copybara:copybara_lib",
         "//java/com/google/copybara/exception",
         "//java/com/google/copybara/testing",

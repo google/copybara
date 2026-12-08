@@ -30,6 +30,7 @@ import com.google.common.io.BaseEncoding;
 import com.google.copybara.TransformWork;
 import com.google.copybara.Transformation;
 import com.google.copybara.TransformationStatus;
+import com.google.copybara.WorkflowValidationContext;
 import com.google.copybara.exception.NonReversibleValidationException;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
@@ -243,6 +244,11 @@ public final class TransformDebug implements Transformation {
    */
   public Transformation getDelegate() {
     return delegate;
+  }
+
+  @Override
+  public void validate(WorkflowValidationContext context) throws ValidationException {
+    delegate.validate(context);
   }
 
   @Override

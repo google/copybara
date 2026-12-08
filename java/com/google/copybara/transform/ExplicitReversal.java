@@ -22,6 +22,7 @@ import com.google.common.base.MoreObjects;
 import com.google.copybara.TransformWork;
 import com.google.copybara.Transformation;
 import com.google.copybara.TransformationStatus;
+import com.google.copybara.WorkflowValidationContext;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
 import java.io.IOException;
@@ -65,6 +66,11 @@ public final class ExplicitReversal implements Transformation {
    */
   public Transformation getReverse() {
     return reverse;
+  }
+
+  @Override
+  public void validate(WorkflowValidationContext context) throws ValidationException {
+    forward.validate(context);
   }
 
   @Override

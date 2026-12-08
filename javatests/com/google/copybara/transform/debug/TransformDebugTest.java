@@ -27,7 +27,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.copybara.Transformation;
 import com.google.copybara.Workflow;
+import com.google.copybara.WorkflowValidationContext;
 import com.google.copybara.exception.ValidationException;
 import com.google.copybara.testing.DummyOrigin;
 import com.google.copybara.testing.OptionsBuilder;
@@ -137,6 +139,19 @@ public class TransformDebugTest {
     mockAnswer("Replace foo1", "s");
     ValidationException e = assertThrows(ValidationException.class, () -> runWorkflow());
     assertThat(e).hasMessageThat().contains("Stopped by user");
+  }
+
+  @Test
+  public void testValidate_delegatesToWrappedTransformation() throws Exception {
+    options.debug.debugFileBreak = "test1.txt";
+    Transformation delegate = Mockito.mock(Transformation.class);
+    Transformation wrapped = options.debug.transformWrapper(delegate);
+    WorkflowValidationContext context =
+        WorkflowValidationContext.builder().setMergeImport(true).build();
+
+    wrapped.validate(context);
+
+    verify(delegate).validate(context);
   }
 
   private void mockAnswer(String description,

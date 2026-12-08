@@ -26,6 +26,7 @@ import com.google.copybara.DestinationReader;
 import com.google.copybara.LazyResourceLoader;
 import com.google.copybara.TransformWork;
 import com.google.copybara.Workflow;
+import com.google.copybara.WorkflowValidationContext;
 import com.google.copybara.WriterContext;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.exception.RepoException;
@@ -337,6 +338,31 @@ public final class JjRebaseTransformationTest {
   }
 
   @Test
+  public void transform_nonPrimaryPass_appliesTransformationsDirectlyWithoutLoadingJjRepo()
+      throws Exception {
+    // Destination content intentionally differs from the patch, and both destination reading and
+    // jj repo loading throw if touched, proving the secondary pass skips baseline reconstruction
+    // and rebase entirely.
+    writeFile(destinationDir, "unrelated destination content\n");
+    writeFile(checkoutDir, "a\nb\nc\n");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+    TransformWork work =
+        TransformWorks.of(checkoutDir, "message", console, DestinationReader.NOT_IMPLEMENTED)
+            .withJjRepository(
+                _ -> {
+                  throw new AssertionError("jj repository must not be loaded in non-primary pass");
+                })
+            .withDestinationFiles(Glob.ALL_FILES)
+            .withLastRev(new DummyRevision("0"))
+            .withPrimaryPass(false);
+
+    var _ = transformation.transform(work);
+
+    assertThatPath(checkoutDir).containsFile("file.txt", "a\nb\npatched\n").containsNoMoreFiles();
+    console.assertThat().onceInLog(MessageType.INFO, ".*non-primary pass.*");
+  }
+
+  @Test
   public void workflow_rebasesPatchOntoNewUpstreamUsingDestinationFiles() throws Exception {
     Path upstream = tempFolder.newFolder("upstream").toPath();
     writeFile(upstream, "upstream a\nb\nc\n");
@@ -455,6 +481,36 @@ public final class JjRebaseTransformationTest {
         "jj.patch_on_baseline_and_rebase(transformations = [],"
             + " baseline_reconstruction_method = 'REVERSE_APPLY')",
         "'transformations' cannot be empty");
+  }
+
+  @Test
+  public void validate_defaultContext_succeeds() throws Exception {
+    JjRebaseTransformation t = create("[patch.apply(patches = ['line3.patch'])]");
+    t.validate(WorkflowValidationContext.builder().build());
+  }
+
+  @Test
+  public void validate_smartPrune_fails() throws Exception {
+    JjRebaseTransformation t = create("[patch.apply(patches = ['line3.patch'])]");
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> t.validate(WorkflowValidationContext.builder().setSmartPrune(true).build()));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("jj.patch_on_baseline_and_rebase cannot be used with smart_prune");
+  }
+
+  @Test
+  public void validate_mergeImport_fails() throws Exception {
+    JjRebaseTransformation t = create("[patch.apply(patches = ['line3.patch'])]");
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> t.validate(WorkflowValidationContext.builder().setMergeImport(true).build()));
+    assertThat(e)
+        .hasMessageThat()
+        .contains("jj.patch_on_baseline_and_rebase cannot be used with merge_import");
   }
 
   private JjRebaseTransformation create(String transformations) throws Exception {

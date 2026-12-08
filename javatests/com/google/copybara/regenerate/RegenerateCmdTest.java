@@ -2026,6 +2026,73 @@ public class RegenerateCmdTest {
     assertThat(jjOptions.closes.get()).isEqualTo(1);
   }
 
+  @Test
+  public void testRegenerate_jjPatchOnBaselineAndRebase_appliesPatchesWithoutLoadingJjRepo()
+      throws Exception {
+    options.jj.jjBin = "/nonexistent/jj";
+    options.patch.useGitApply = false;
+    options.patch.skipVersionCheck = false;
+    setupTarget("bar");
+    origin.singleFileChange(0, "foo description", "asdf.txt", "origin content\n");
+    when(patchRegenerator.inferImportBaseline(any(), any()))
+        .thenReturn(Optional.of(origin.getLatestChange().asString()));
+
+    String otherPatchPath = "test/other.patch";
+    String otherDiff =
+        """
+        --- a/asdf.txt
+        +++ b/asdf.txt
+        @@ -1 +1,2 @@
+         origin content
+        +patch content
+        """;
+    writeDestination("bar", otherPatchPath, otherDiff);
+    skylark.addConfigFile(otherPatchPath, otherDiff);
+
+    String consistencyPatchPath = "test/consistency.patch";
+    writeDestination("bar", "asdf.txt", "origin content\npatch content\nnew manual content\n");
+
+    String config =
+        """
+        core.workflow(
+            name = 'default',
+            origin = testing.origin(),
+            origin_files = glob(['**']),
+            destination = testing.destination(),
+            destination_files = glob(['**'], exclude = ['%s']),
+            mode = 'SQUASH',
+            authoring = authoring.pass_thru('example <example@example.com>'),
+            consistency_file = core.consistency_file_config(
+                path = "%s",
+                patch_file_path = "%s",
+            ),
+            transformations = [
+                jj.patch_on_baseline_and_rebase(
+                    transformations = [
+                        patch.apply(patches = ["%s"]),
+                    ],
+                    baseline_reconstruction_method = "REVERSE_APPLY",
+                ),
+            ],
+        )
+        """
+            .formatted(otherPatchPath, CONSISTENCY_FILE_PATH, consistencyPatchPath, otherPatchPath);
+
+    RegenerateCmd cmd = getCmd(config);
+    CommandEnv commandEnv =
+        prepAndGetCommandEnv(ImmutableList.of(testRoot.resolve("copy.bara.sky").toString()), cmd);
+
+    ExitCode exitCode = cmd.run(commandEnv);
+
+    assertThat(exitCode).isEqualTo(ExitCode.SUCCESS);
+    ArgumentCaptor<Path> pathArg = ArgumentCaptor.forClass(Path.class);
+    verify(patchRegenerator).updateChange(any(), pathArg.capture(), any(), eq("bar"));
+
+    String patchContent = Files.readString(pathArg.getValue().resolve(consistencyPatchPath));
+    assertThat(patchContent).contains("+new manual content");
+    assertThat(patchContent).doesNotContain("+patch content");
+  }
+
   @StarlarkBuiltin(name = "jj_regen_test", documented = false, doc = "Test helper for jj regen.")
   public static class JjRegenTestModule implements StarlarkValue {
 

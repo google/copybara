@@ -625,6 +625,34 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
             printHandler,
             debugOptions::transformWrapper,
             Sequence.NoopBehavior.NOOP_IF_ANY_NOOP);
+    @Nullable String consistencyFilePath = convertFromNoneable(consistencyFilePathObj, null);
+    ConsistencyFileConfiguration consistencyConfig =
+        resolveConsistencyFileConfig(consistencyFileObj, consistencyFilePath);
+
+    MergeImportConfiguration mergeImport;
+    if (mergeImportObj instanceof Boolean objectValue) {
+      mergeImport =
+          objectValue
+              ? MergeImportConfiguration.create(
+                  "",
+                  Glob.ALL_FILES,
+                  consistencyConfig != null,
+                  MergeImportConfiguration.MergeStrategy.DIFF3)
+              : null;
+    } else {
+      mergeImport = convertFromNoneable(mergeImportObj, null);
+    }
+
+    Sequence afterMergeTransform = asSingleTransform(afterMergeTransformations);
+    // Checked before the reversible check, which CHANGE_REQUEST workflows run by default and
+    // which would otherwise fail first with a less specific error.
+    WorkflowValidationContext validationContext =
+        WorkflowValidationContext.builder()
+            .setSmartPrune(smartPrune)
+            .setMergeImport(mergeImport != null)
+            .build();
+    validateTransformation(sequenceTransform, validationContext);
+    validateTransformation(afterMergeTransform, validationContext);
     Transformation reverseTransform = null;
     if (!generalOptions.isDisableReversibleCheck()
         && convertFromNoneable(reversibleCheckObj, mode == WorkflowMode.CHANGE_REQUEST)) {
@@ -675,24 +703,6 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
     if (defaultAuthorFlag != null) {
       resolvedAuthoring =
           new Authoring(defaultAuthorFlag, authoring.getMode(), authoring.getAllowPredicate());
-    }
-
-    @Nullable String consistencyFilePath = convertFromNoneable(consistencyFilePathObj, null);
-    ConsistencyFileConfiguration consistencyConfig =
-        resolveConsistencyFileConfig(consistencyFileObj, consistencyFilePath);
-
-    MergeImportConfiguration mergeImport;
-    if (mergeImportObj instanceof Boolean objectValue) {
-      mergeImport =
-          objectValue
-              ? MergeImportConfiguration.create(
-                  "",
-                  Glob.ALL_FILES,
-                  consistencyConfig != null,
-                  MergeImportConfiguration.MergeStrategy.DIFF3)
-              : null;
-    } else {
-      mergeImport = convertFromNoneable(mergeImportObj, null);
     }
 
     if (mergeImport != null && mergeImport.useConsistencyFile()) {
@@ -762,7 +772,7 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
             smartPrune,
             mergeImport,
             autoPatchfileConfiguration,
-            asSingleTransform(afterMergeTransformations),
+            afterMergeTransform,
             workflowOptions.migrateNoopChanges || migrateNoopChanges,
             customRevId,
             checkout,
@@ -773,6 +783,15 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
             localsBuilder.build());
     Module module = Module.ofInnermostEnclosingStarlarkFunction(thread);
     registerGlobalMigration(workflowName, workflow, module);
+  }
+
+  private static void validateTransformation(
+      Transformation transformation, WorkflowValidationContext context) throws EvalException {
+    try {
+      transformation.validate(context);
+    } catch (ValidationException e) {
+      throw Starlark.errorf("%s", e.getMessage());
+    }
   }
 
   private Sequence asSingleTransform(net.starlark.java.eval.Sequence<?> transformations)

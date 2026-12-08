@@ -74,4 +74,11 @@ public interface Transformation extends StarlarkValue {
         "Unexpected join call for %s and %s", this, next));
   }
 
+  /**
+   * Validates that this transformation is compatible with the workflow settings at config load.
+   *
+   * @throws ValidationException if this transformation cannot be used with the given workflow
+   *     settings
+   */
+  default void validate(WorkflowValidationContext context) throws ValidationException {}
 }

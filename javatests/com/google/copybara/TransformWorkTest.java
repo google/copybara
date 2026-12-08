@@ -1465,6 +1465,31 @@ transformation = core.transform([test])
         .isSameInstanceAs(destinationFiles);
   }
 
+  @Test
+  public void isPrimaryPass_defaultsToTrue() {
+    TransformWork work = TransformWorks.of(workdir, "test", console);
+
+    assertThat(work.isPrimaryPass()).isTrue();
+  }
+
+  @Test
+  public void withPrimaryPass_preservedAcrossCopies() {
+    TransformWork work = TransformWorks.of(workdir, "test", console).withPrimaryPass(false);
+
+    assertThat(work.isPrimaryPass()).isFalse();
+    assertThat(work.withConsole(new TestingConsole()).isPrimaryPass()).isFalse();
+    assertThat(work.withParams(Dict.empty()).isPrimaryPass()).isFalse();
+    assertThat(work.withChanges(Changes.EMPTY).isPrimaryPass()).isFalse();
+    assertThat(work.withLastRev(new DummyRevision("1")).isPrimaryPass()).isFalse();
+    assertThat(work.withResolvedReference(new DummyRevision("2")).isPrimaryPass()).isFalse();
+    assertThat(work.insideExplicitTransform().isPrimaryPass()).isFalse();
+    assertThat(work.withCurrentRev(new DummyRevision("3")).isPrimaryPass()).isFalse();
+    assertThat(work.withDestinationInfo(null).isPrimaryPass()).isFalse();
+    assertThat(work.withJjRepository(_ -> newUninitializedJjRepo()).isPrimaryPass()).isFalse();
+    assertThat(work.withDestinationFiles(Glob.ALL_FILES).isPrimaryPass()).isFalse();
+    assertThat(work.withPrimaryPass(true).isPrimaryPass()).isTrue();
+  }
+
   /** Returns a {@link JjRepository} that is never initialized on disk; no jj binary is needed. */
   private JjRepository newUninitializedJjRepo() {
     return new CliJjRepository(
