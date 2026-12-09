@@ -17,6 +17,7 @@
 package com.google.copybara.util;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.junit.Assert.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -496,6 +497,64 @@ public class AutoPatchUtilTest {
                 +foo-destination
                 \\ No newline at end of file
                 """));
+  }
+
+  @Test
+  public void patchFilesNotWrittenThroughSymlinkOutsideOfRoot() throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    Files.createSymbolicLink(root.resolve("some"), outside);
+    writeFile(origin, SOME_DIR.concat("file1.txt"), "foo-origin");
+    writeFile(destination, SOME_DIR.concat("file1.txt"), "foo-destination");
+
+    SymlinkException e =
+        assertThrows(
+            SymlinkException.class,
+            () ->
+                AutoPatchUtil.generatePatchFiles(
+                    origin,
+                    destination,
+                    Path.of(SOME_DIR),
+                    null,
+                    VERBOSE,
+                    testEnv,
+                    PATCH_FILE_PREFIX,
+                    PATCH_FILE_NAME_SUFFIX,
+                    root,
+                    false,
+                    false,
+                    Glob.ALL_FILES));
+
+    assertThat(e).hasMessageThat().contains("file1.txt.patch");
+    assertThat(Files.exists(outside.resolve("dir/file1.txt.patch"))).isFalse();
+  }
+
+  @Test
+  public void stalePatchFilesNotDeletedThroughSymlinkOutsideOfRoot() throws Exception {
+    Path outside = createDir(tmpFolder.getRoot().toPath(), "outside");
+    writeFile(outside, "dir/file1.txt.patch", "outside file");
+    Files.createSymbolicLink(root.resolve("some"), outside);
+    // There's no diff anymore, so the patch file would be deleted.
+    writeFile(origin, SOME_DIR.concat("file1.txt"), "foo");
+    writeFile(destination, SOME_DIR.concat("file1.txt"), "foo");
+
+    assertThrows(
+        SymlinkException.class,
+        () ->
+            AutoPatchUtil.generatePatchFiles(
+                origin,
+                destination,
+                Path.of(SOME_DIR),
+                null,
+                VERBOSE,
+                testEnv,
+                PATCH_FILE_PREFIX,
+                PATCH_FILE_NAME_SUFFIX,
+                root,
+                false,
+                false,
+                Glob.ALL_FILES));
+
+    assertThat(Files.readString(outside.resolve("dir/file1.txt.patch"))).isEqualTo("outside file");
   }
 
   private Path createDir(Path parent, String name) throws IOException {

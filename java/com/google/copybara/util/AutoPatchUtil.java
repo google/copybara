@@ -24,6 +24,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 import com.google.copybara.util.DiffUtil.DiffFile;
 import com.google.copybara.util.DiffUtil.DiffFile.Operation;
+import com.google.copybara.util.SymlinkSafeFileVisitor.SymlinkPolicy;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -115,6 +116,8 @@ public final class AutoPatchUtil {
       Path patchFilePath =
           derivePatchFileName(
               directoryPrefix, patchFileDirectory, patchFileNameSuffix, rootDirectory, fileName);
+      // rootDirectory can contain symlinks from the origin, e.g. in place of the patch directory.
+      checkResolvesInside(rootDirectory, patchFilePath);
       Files.createDirectories(patchFilePath.getParent());
       Files.writeString(patchFilePath, patchFilePrefix.concat(diffString));
     }
@@ -134,6 +137,9 @@ public final class AutoPatchUtil {
             // There is no longer a diff, but a patch file exists
             if (!diffFileNames.contains(originWorkdir.relativize(file).toString())
                 && Files.exists(destinationWorkdir.resolve(patchFileName))) {
+              // Deleting a symlink deletes the link, but symlinks in its parents are followed.
+              checkResolvesInside(
+                  rootDirectory, destinationWorkdir.resolve(patchFileName).getParent());
               Files.delete(destinationWorkdir.resolve(patchFileName));
             }
             return FileVisitResult.CONTINUE;
@@ -172,6 +178,8 @@ public final class AutoPatchUtil {
                     .resolve(finalPatchFileDirectory)
                     .resolve(Path.of(fileName.toString().concat(patchFileNameSuffix)));
             if (!Files.exists(originFile) && Files.exists(rootDirectoryPatchFile)) {
+              // Deleting a symlink deletes the link, but symlinks in its parents are followed.
+              checkResolvesInside(rootDirectory, rootDirectoryPatchFile.getParent());
               Files.delete(rootDirectoryPatchFile);
             }
             return FileVisitResult.CONTINUE;
@@ -188,9 +196,10 @@ public final class AutoPatchUtil {
     ImmutableList.Builder<Path> files = ImmutableList.builder();
     Files.walkFileTree(
         patchDir,
-        new SimpleFileVisitor<>() {
+        // The patch files are read, so skip symlinks.
+        new SymlinkSafeFileVisitor(SymlinkPolicy.SKIP, patchDir) {
           @Override
-          public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+          protected FileVisitResult visitCheckedFile(Path file, BasicFileAttributes attrs) {
             if (file.toString().endsWith(fileSuffix)) {
               files.add(file);
             }
@@ -215,6 +224,13 @@ public final class AutoPatchUtil {
     return Glob.createGlob(ImmutableList.of(autopatchDirectoryPath.toString()));
   }
 
+  private static void checkResolvesInside(Path root, Path path) throws IOException {
+    if (FileUtil.resolvesOutsideRoot(root, path)) {
+      throw new SymlinkException(
+          String.format("'%s' resolves outside of '%s' through a symlink", path, root));
+    }
+  }
+
   private static Path derivePatchFileName(
       Path directoryPrefix,
       String patchFileDirectory,
@@ -223,9 +239,12 @@ public final class AutoPatchUtil {
       String fileName) {
     Path fileRelativeDirectoryPrefix =
         directoryPrefix.relativize(Path.of(fileName.concat(patchFileNameSuffix)));
+    // Normalize the '..' that relativize adds for files outside of directoryPrefix, so that
+    // symlinks before them can't change where the path leads.
     return rootDirectory
         .resolve(directoryPrefix)
-        .resolve(Path.of(patchFileDirectory).resolve(fileRelativeDirectoryPrefix));
+        .resolve(Path.of(patchFileDirectory).resolve(fileRelativeDirectoryPrefix))
+        .normalize();
   }
 
   // Reimplementation of golang packaging code
