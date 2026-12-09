@@ -16,12 +16,15 @@
 
 package com.google.copybara.treestate;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
+import static com.google.common.collect.Streams.stream;
 import static com.google.copybara.treestate.TreeStateUtil.filter;
 
 import com.google.common.base.Preconditions;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
+import com.google.common.collect.ImmutableList;
 import java.io.IOException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -107,6 +110,18 @@ public class TreeState {
       isCached = true;
     }
     return cachedMatches.getUnchecked(pathMatcher);
+  }
+
+  /**
+   * Find a set of non-symlink files in the checkout dir, using a {@link PathMatcher}.
+   *
+   * <p>Transformations that read or rewrite file contents should use this instead of {@link #find}
+   * so symlinks are skipped consistently.
+   */
+  public ImmutableList<FileState> findWithoutSymlinks(PathMatcher pathMatcher) throws IOException {
+    return stream(find(pathMatcher))
+        .filter(file -> !Files.isSymbolicLink(file.getPath()))
+        .collect(toImmutableList());
   }
 
   private Map<Path, FileState> readFileSystem() throws IOException {

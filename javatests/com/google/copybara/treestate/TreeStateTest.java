@@ -16,9 +16,11 @@
 
 package com.google.copybara.treestate;
 
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.google.common.jimfs.Jimfs;
+import com.google.copybara.treestate.TreeState.FileState;
 import com.google.copybara.util.Glob;
 import java.io.IOException;
 import java.nio.file.FileSystem;
@@ -103,5 +105,27 @@ public class TreeStateTest {
     treeState.maybeClearCache();
     treeState.maybeClearCache();
     assertThat(treeState.isCached()).isFalse();
+  }
+
+  @Test
+  public void testFindWithoutSymlinks() throws IOException {
+    Path file = Files.writeString(checkoutDir.resolve("file.txt"), "content");
+    Files.createSymbolicLink(
+        checkoutDir.resolve("link"), checkoutDir.getFileSystem().getPath("file.txt"));
+    Files.createSymbolicLink(
+        checkoutDir.resolve("dangling"), checkoutDir.getFileSystem().getPath("missing/file.txt"));
+    Files.createSymbolicLink(
+        checkoutDir.resolve("root_link"), checkoutDir.getFileSystem().getPath("."));
+    Files.createSymbolicLink(
+        checkoutDir.resolve("outside_link"), checkoutDir.getFileSystem().getPath("../outside.txt"));
+
+    TreeState treeState = new TreeState(checkoutDir);
+
+    assertThat(
+            treeState.findWithoutSymlinks(Glob.ALL_FILES.relativeTo(checkoutDir)).stream()
+                .map(FileState::getPath)
+                .collect(toImmutableList()))
+        .containsExactly(file);
+    assertThat(treeState.isCached()).isTrue();
   }
 }
