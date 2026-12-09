@@ -577,8 +577,11 @@ public final class FileUtil {
    * @throws IllegalArgumentException if {@code path} contains a {@code ..} segment
    */
   public static boolean resolvesOutsideRoot(Path root, Path path) throws IOException {
+    return resolvesOutsideRealRoot(root.toRealPath(), path);
+  }
+
+  static boolean resolvesOutsideRealRoot(Path realRoot, Path path) throws IOException {
     checkNoDotDot(path);
-    Path realRoot = root.toRealPath();
     Path existing = path.toAbsolutePath().normalize();
     while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
       existing = existing.getParent();
@@ -593,7 +596,7 @@ public final class FileUtil {
     }
   }
 
-  private static void checkNoDotDot(Path path) {
+  static void checkNoDotDot(Path path) {
     for (Path segment : path) {
       checkArgument(!segment.toString().equals(".."), "Path must not contain '..': %s", path);
     }
