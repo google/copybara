@@ -819,7 +819,7 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
   @SuppressWarnings("unused")
   @StarlarkMethod(
       name = "move",
-      doc = "Moves files between directories and renames files",
+      doc = "Moves files between directories and renames files. Symlinks are moved as symlinks.",
       parameters = {
         @Param(
             name = "before",
@@ -1004,7 +1004,7 @@ public class CoreModule implements LabelsAwareModule, StarlarkValue {
   @SuppressWarnings("unused")
   @StarlarkMethod(
       name = "copy",
-      doc = "Copy files between directories and renames files",
+      doc = "Copy files between directories and renames files. Symlinks are copied as symlinks.",
       parameters = {
         @Param(
             name = "before",

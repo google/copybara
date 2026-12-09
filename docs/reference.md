@@ -1111,7 +1111,7 @@ In this example, `foo/one.txt` encoding will be changed from ISO-8859-1 to UTF-8
 <a id="core.copy" aria-hidden="true"></a>
 ### core.copy
 
-Copy files between directories and renames files
+Copy files between directories and renames files. Symlinks are copied as symlinks.
 
 <code><a href="#transformation">transformation</a></code> <code>core.copy(<a href=#core.copy.before>before</a>, <a href=#core.copy.after>after</a>, <a href=#core.copy.paths>paths</a>=glob(["**"]), <a href=#core.copy.overwrite>overwrite</a>=False, <a href=#core.copy.regex_groups>regex_groups</a>={})</code>
 
@@ -1438,7 +1438,7 @@ Parameter | Description
 <a id="core.move" aria-hidden="true"></a>
 ### core.move
 
-Moves files between directories and renames files
+Moves files between directories and renames files. Symlinks are moved as symlinks.
 
 <code><a href="#transformation">transformation</a></code> <code>core.move(<a href=#core.move.before>before</a>, <a href=#core.move.after>after</a>, <a href=#core.move.paths>paths</a>=glob(["**"]), <a href=#core.move.overwrite>overwrite</a>=False, <a href=#core.move.regex_groups>regex_groups</a>={})</code>
 

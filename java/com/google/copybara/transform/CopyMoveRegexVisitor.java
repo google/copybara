@@ -21,6 +21,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.copybara.exception.ValidationException;
 import com.google.copybara.templatetoken.RegexTemplateTokens;
 import com.google.copybara.util.FileUtil;
+import com.google.copybara.util.SymlinkSafeFileVisitor;
 import java.io.IOException;
 import java.nio.file.CopyOption;
 import java.nio.file.DirectoryNotEmptyException;
@@ -29,7 +30,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
@@ -37,7 +37,7 @@ import java.util.List;
 import javax.annotation.Nullable;
 
 /** A visitor which copy or moves files recursively from the path it is visiting. */
-final class CopyMoveRegexVisitor extends SimpleFileVisitor<Path> {
+final class CopyMoveRegexVisitor extends SymlinkSafeFileVisitor {
   private final RegexTemplateTokens before;
   private final RegexTemplateTokens after;
   private final PathMatcher pathMatcher;
@@ -55,6 +55,7 @@ final class CopyMoveRegexVisitor extends SimpleFileVisitor<Path> {
       Path workDir,
       boolean overwrite,
       boolean isCopy) {
+    super(SymlinkPolicy.PRESERVE, workDir);
     this.before = Preconditions.checkNotNull(before);
     this.after = Preconditions.checkNotNull(after);
     this.pathMatcher = Preconditions.checkNotNull(pathMatcher);
@@ -68,7 +69,7 @@ final class CopyMoveRegexVisitor extends SimpleFileVisitor<Path> {
   }
 
   @Override
-  public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+  protected FileVisitResult visitCheckedFile(Path file, BasicFileAttributes attrs) {
     if (pathMatcher.matches(file)) {
       String relativeFile = workDir.relativize(file).toString();
       String relativeDest =
@@ -112,7 +113,8 @@ final class CopyMoveRegexVisitor extends SimpleFileVisitor<Path> {
   }
 
   @Override
-  public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+  protected FileVisitResult postVisitCheckedDirectory(Path dir, IOException exc)
+      throws IOException {
     if (exc != null) {
       throw exc;
     }
@@ -162,6 +164,9 @@ final class CopyMoveRegexVisitor extends SimpleFileVisitor<Path> {
 
     @Override
     public boolean run() throws IOException {
+      // Copying or moving follows symlinks in the parents of dest. Checked here, not in visitFile,
+      // because an earlier action could have moved a symlink there.
+      checkResolvesInsideRoot(dest.getParent());
       Files.createDirectories(dest.getParent());
       if (isCopy) {
         Files.copy(file, dest, moveMode);

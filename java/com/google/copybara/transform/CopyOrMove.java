@@ -32,6 +32,7 @@ import com.google.copybara.templatetoken.Token;
 import com.google.copybara.templatetoken.Token.TokenType;
 import com.google.copybara.util.FileUtil;
 import com.google.copybara.util.Glob;
+import com.google.copybara.util.SymlinkException;
 import com.google.re2j.Pattern;
 import java.io.IOException;
 import java.nio.file.DirectoryNotEmptyException;
@@ -144,21 +145,32 @@ public class CopyOrMove implements Transformation {
   public TransformationStatus transform(TransformWork work)
       throws IOException, ValidationException {
     work.getConsole().progress("Moving " + this.before);
-    if (this.before.isLiteral()) {
-      return transformNoRegex(work);
-    } else {
-      return transformWithRegex(work);
+    try {
+      if (this.before.isLiteral()) {
+        return transformNoRegex(work);
+      } else {
+        return transformWithRegex(work);
+      }
+    } catch (SymlinkException e) {
+      throw new ValidationException(
+          String.format(
+              "Cannot %s '%s' to '%s': %s",
+              isCopy ? "copy" : "move", this.before, this.after, e.getMessage()),
+          e);
     }
   }
 
   private TransformationStatus transformNoRegex(TransformWork work)
       throws IOException, ValidationException {
     Path before = work.getCheckoutDir().resolve(this.before.toString()).normalize();
-      if (!Files.exists(before)) {
-        return TransformationStatus.noop(
+    // The visitors don't follow 'before' and 'after', but the OS follows symlinks in their parents.
+    checkParentInsideCheckout(work.getCheckoutDir(), before);
+    if (!Files.exists(before, LinkOption.NOFOLLOW_LINKS)) {
+      return TransformationStatus.noop(
           String.format("Error moving '%s'. It doesn't exist in the workdir", this.before));
-      }
+    }
     Path after = work.getCheckoutDir().resolve(this.after.toString()).normalize();
+    checkParentInsideCheckout(work.getCheckoutDir(), after);
       if (Files.isDirectory(after, LinkOption.NOFOLLOW_LINKS)
           && after.startsWith(before)) {
       // When moving from a parent dir to a sub-directory, make sure after doesn't already have
@@ -170,7 +182,7 @@ public class CopyOrMove implements Transformation {
       }
       createParentDirs(after);
       try {
-        boolean beforeIsDir = Files.isDirectory(before);
+        boolean beforeIsDir = Files.isDirectory(before, LinkOption.NOFOLLOW_LINKS);
         checkCondition(paths.equals(Glob.ALL_FILES) || beforeIsDir,
             "Cannot use user defined 'paths' filter when the 'before' is not a directory: "
                 + paths);
@@ -189,8 +201,8 @@ public class CopyOrMove implements Transformation {
         }
 
         Files.walkFileTree(before,
-            new CopyMoveVisitor(before, after, beforeIsDir ? paths.relativeTo(before) : null,
-                overwrite, isCopy));
+            new CopyMoveVisitor(work.getCheckoutDir(), before, after,
+                beforeIsDir ? paths.relativeTo(before) : null, overwrite, isCopy));
 
         // Delete 'before' folder if we moved all the files. We don't traverse to check emptyness
         // recursively but it should be good enough for now.
@@ -209,7 +221,8 @@ public class CopyOrMove implements Transformation {
 
     // Optimize by only visiting files within rootPath
     Path rootPath = work.getCheckoutDir().resolve(getRoot(before)).normalize();
-    if (!Files.isDirectory(rootPath)) {
+    checkParentInsideCheckout(work.getCheckoutDir(), rootPath);
+    if (!Files.isDirectory(rootPath, LinkOption.NOFOLLOW_LINKS)) {
       return TransformationStatus.noop(
           "Transformation '" + this + "' was a no-op because it didn't match any file");
     }
@@ -303,7 +316,8 @@ public class CopyOrMove implements Transformation {
     // non-empty subfolder. But lot of stuff to deal with for good errors, covering all the
     // cases (symlink, dir, file transitions, etc.).
     Files.walkFileTree(tmp,
-        new CopyMoveVisitor(tmp, after, /*pathMatcher=*/null, overwrite, /*isCopy=*/false));
+        new CopyMoveVisitor(
+            checkoutDir, tmp, after, /*pathMatcher=*/ null, overwrite, /*isCopy=*/ false));
 
     recursiveDeleteIfEmpty(tmp);
   }
@@ -354,6 +368,16 @@ public class CopyOrMove implements Transformation {
         /*overwrite=*/ false,
         location,
         /*isCopy=*/ false);
+  }
+
+  /** Fails if a symlink in the parents of {@code path} leads outside of {@code checkoutDir}. */
+  private static void checkParentInsideCheckout(Path checkoutDir, Path path) throws IOException {
+    if (!path.equals(checkoutDir.normalize())
+        && FileUtil.resolvesOutsideRoot(checkoutDir, path.getParent())) {
+      throw new SymlinkException(
+          String.format(
+              "'%s' resolves outside of '%s' through a symlink", path.getParent(), checkoutDir));
+    }
   }
 
   private void createParentDirs(Path after) throws IOException, ValidationException {

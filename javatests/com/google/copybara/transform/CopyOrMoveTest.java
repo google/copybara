@@ -36,6 +36,7 @@ import com.google.copybara.util.console.testing.TestingConsole;
 import java.io.IOException;
 import java.nio.file.FileSystem;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.stream.Stream;
 import org.junit.Before;
@@ -965,5 +966,204 @@ public class CopyOrMoveTest {
         .containsFiles("dst/.gitignore", "dst/...triple")
         .containsNoDirs("src")
         .containsNoMoreFiles();
+  }
+
+  @Test
+  public void move_afterThroughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    touch("foo.txt");
+    CopyOrMove mover =
+        skylark.eval("m", "m = core.move(before = 'foo.txt', after = 'link/foo.txt')");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> transform(mover));
+
+    assertThat(e).hasMessageThat().contains("Cannot move 'foo.txt' to 'link/foo.txt'");
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(outside.resolve("foo.txt"))).isFalse();
+    assertThat(Files.exists(checkoutDir.resolve("foo.txt"))).isTrue();
+  }
+
+  @Test
+  public void copy_beforeThroughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createDirectories(outside.resolve("dir"));
+    Files.write(outside.resolve("dir/secret.txt"), new byte[] {});
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    CopyOrMove copier = skylark.eval("m", "m = core.copy(before = 'link/dir', after = 'copied')");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> transform(copier));
+
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(checkoutDir.resolve("copied"))).isFalse();
+  }
+
+  @Test
+  public void copy_missingBeforeThroughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    CopyOrMove copier =
+        skylark.eval("m", "m = core.copy(before = 'link/missing.txt', after = 'copied')");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> transform(copier));
+
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(checkoutDir.resolve("copied"))).isFalse();
+  }
+
+  @Test
+  public void move_symlinkToFileOutsideOfCheckout_movesTheSymlink() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.write(outside.resolve("secret.txt"), new byte[] {});
+    symlink("link", "/outside/secret.txt");
+    CopyOrMove mover = skylark.eval("m", "m = core.move(before = 'link', after = 'moved')");
+
+    transform(mover);
+
+    assertThat(Files.readSymbolicLink(checkoutDir.resolve("moved")).toString())
+        .isEqualTo("/outside/secret.txt");
+    assertThat(Files.exists(checkoutDir.resolve("link"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+    assertThat(Files.exists(outside.resolve("secret.txt"))).isTrue();
+  }
+
+  @Test
+  public void move_symlinkToDirectoryOutsideOfCheckout_movesTheSymlink() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.write(outside.resolve("secret.txt"), new byte[] {});
+    symlink("link", "/outside");
+    CopyOrMove mover = skylark.eval("m", "m = core.move(before = 'link', after = 'moved')");
+
+    transform(mover);
+
+    assertThat(Files.readSymbolicLink(checkoutDir.resolve("moved")).toString())
+        .isEqualTo("/outside");
+    assertThat(Files.exists(outside.resolve("secret.txt"))).isTrue();
+  }
+
+  @Test
+  public void moveAndCopy_directoryWithSymlinkOutsideOfCheckout_preservesIt() throws Exception {
+    touch("dir/foo.txt");
+    symlink("dir/link", "/outside/missing.txt");
+
+    transform(skylark.eval("m", "m = core.copy(before = 'dir', after = 'copied')"));
+    transform(skylark.eval("m", "m = core.move(before = 'dir', after = 'moved')"));
+
+    for (String dir : ImmutableList.of("copied", "moved")) {
+      assertThat(Files.readSymbolicLink(checkoutDir.resolve(dir).resolve("link")).toString())
+          .isEqualTo("/outside/missing.txt");
+    }
+  }
+
+  @Test
+  public void move_symlinksInsideOfCheckout_movesTheSymlinks() throws Exception {
+    touch("dir/foo.txt");
+    symlink("dir_link", "dir");
+    symlink("dangling", "dir/missing.txt");
+    CopyOrMove moveDirLink =
+        skylark.eval("m", "m = core.move(before = 'dir_link', after = 'moved/dir_link')");
+    CopyOrMove moveDangling =
+        skylark.eval("m", "m = core.move(before = 'dangling', after = 'moved/dangling')");
+
+    transform(moveDirLink);
+    transform(moveDangling);
+
+    assertThatPath(checkoutDir).containsFiles("dir/foo.txt").containsNoMoreFiles();
+    assertThat(Files.readSymbolicLink(checkoutDir.resolve("moved/dir_link")).toString())
+        .isEqualTo("dir");
+    assertThat(Files.readSymbolicLink(checkoutDir.resolve("moved/dangling")).toString())
+        .isEqualTo("dir/missing.txt");
+  }
+
+  @Test
+  public void moveAndCopy_directoryWithSymlinksInsideOfCheckout_preservesThem() throws Exception {
+    touch("dir/foo.txt");
+    symlink("dir/relative", "foo.txt");
+    symlink("dir/absolute", "/test-checkoutDir/dir/foo.txt");
+    symlink("dir/dangling", "missing.txt");
+    symlink("dir/parent", "..");
+
+    transform(skylark.eval("m", "m = core.copy(before = 'dir', after = 'copied')"));
+    transform(skylark.eval("m", "m = core.move(before = 'dir', after = 'moved')"));
+
+    for (String dir : ImmutableList.of("copied", "moved")) {
+      Path path = checkoutDir.resolve(dir);
+      assertThat(Files.readSymbolicLink(path.resolve("relative")).toString()).isEqualTo("foo.txt");
+      assertThat(Files.readSymbolicLink(path.resolve("absolute")).toString())
+          .isEqualTo("/test-checkoutDir/dir/foo.txt");
+      assertThat(Files.readSymbolicLink(path.resolve("dangling")).toString())
+          .isEqualTo("missing.txt");
+      assertThat(Files.readSymbolicLink(path.resolve("parent")).toString()).isEqualTo("..");
+    }
+  }
+
+  @Test
+  public void copy_throughRelocatedSymlinkThatPointsOutside_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/x"));
+    Files.createDirectories(checkoutDir.resolve("x"));
+    touch("foo.txt");
+    symlink("a/b/link", "../../x");
+    // The symlink is moved as it is, so from its new location it points to /x.
+    transform(skylark.eval("m", "m = core.move(before = 'a/b/link', after = 'link')"));
+    CopyOrMove copier =
+        skylark.eval("m", "m = core.copy(before = 'foo.txt', after = 'link/foo.txt')");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> transform(copier));
+
+    assertThat(Files.readSymbolicLink(checkoutDir.resolve("link")).toString())
+        .isEqualTo("../../x");
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(outside.resolve("foo.txt"))).isFalse();
+  }
+
+  @Test
+  public void move_throughSymlinkInsideOfCheckout_succeeds() throws Exception {
+    Files.createDirectories(checkoutDir.resolve("real"));
+    Files.createSymbolicLink(checkoutDir.resolve("link"), checkoutDir.resolve("real"));
+    touch("foo.txt");
+    CopyOrMove mover =
+        skylark.eval("m", "m = core.move(before = 'foo.txt', after = 'link/foo.txt')");
+
+    transform(mover);
+
+    assertThatPath(checkoutDir).containsFiles("real/foo.txt").containsNoMoreFiles();
+  }
+
+  @Test
+  public void moveWithRegex_destinationThroughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    touch("src/a.txt");
+    CopyOrMove mover =
+        skylark.eval(
+            "m",
+            "m = core.move(before = 'src/${x}', after = 'link/${x}', regex_groups = {'x': '.*'})");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> transform(mover));
+
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(outside.resolve("a.txt"))).isFalse();
+    assertThat(Files.exists(checkoutDir.resolve("src/a.txt"))).isTrue();
+  }
+
+  @Test
+  public void moveWithRegex_missingBeforeThroughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    CopyOrMove mover =
+        skylark.eval(
+            "m",
+            "m = core.move(before = 'link/missing/${x}', after = 'dst/${x}', regex_groups = {'x':"
+                + " '.*'})");
+
+    ValidationException e = assertThrows(ValidationException.class, () -> transform(mover));
+
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(checkoutDir.resolve("dst"))).isFalse();
+  }
+
+  private void symlink(String link, String target) throws IOException {
+    Path path = checkoutDir.resolve(link);
+    Files.createDirectories(path.getParent());
+    Files.createSymbolicLink(path, checkoutDir.getFileSystem().getPath(target));
   }
 }

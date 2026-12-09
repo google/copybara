@@ -16,6 +16,7 @@
 
 package com.google.copybara.transform;
 
+import com.google.copybara.util.SymlinkSafeFileVisitor;
 import java.io.IOException;
 import java.nio.file.CopyOption;
 import java.nio.file.FileVisitResult;
@@ -23,7 +24,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import javax.annotation.Nullable;
@@ -31,7 +31,7 @@ import javax.annotation.Nullable;
 /**
  * A visitor which copy or moves files recursively from the path it is visiting.
  */
-final class CopyMoveVisitor extends SimpleFileVisitor<Path> {
+final class CopyMoveVisitor extends SymlinkSafeFileVisitor {
   private final Path before;
   private final Path after;
   @Nullable
@@ -39,7 +39,14 @@ final class CopyMoveVisitor extends SimpleFileVisitor<Path> {
   private final boolean isCopy;
   private final CopyOption[] moveMode;
 
-  CopyMoveVisitor(Path before, Path after, @Nullable PathMatcher pathMatcher, boolean overwrite, boolean isCopy) {
+  CopyMoveVisitor(
+      Path checkoutDir,
+      Path before,
+      Path after,
+      @Nullable PathMatcher pathMatcher,
+      boolean overwrite,
+      boolean isCopy) {
+    super(SymlinkPolicy.PRESERVE, checkoutDir);
     this.before = before;
     this.after = after;
     this.pathMatcher = pathMatcher;
@@ -52,17 +59,20 @@ final class CopyMoveVisitor extends SimpleFileVisitor<Path> {
   }
 
   @Override
-  public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+  protected FileVisitResult preVisitCheckedDirectory(Path dir, BasicFileAttributes attrs) {
     return dir.equals(after)
         ? FileVisitResult.SKIP_SUBTREE
         : FileVisitResult.CONTINUE;
   }
 
   @Override
-  public FileVisitResult visitFile(Path source, BasicFileAttributes attrs) throws IOException {
+  protected FileVisitResult visitCheckedFile(Path source, BasicFileAttributes attrs)
+      throws IOException {
     if (pathMatcher==null || pathMatcher.matches(source)) {
       Path relative = before.relativize(source);
       Path dest = after.resolve(relative);
+      // Copying or moving replaces a symlink at dest itself, but follows symlinks in its parents.
+      checkResolvesInsideRoot(dest.getParent());
       Files.createDirectories(dest.getParent());
       if (isCopy) {
         Files.copy(source, dest, moveMode);
