@@ -25,7 +25,10 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.List;
 import javax.annotation.Nullable;
 
 /**
@@ -168,6 +171,82 @@ public abstract class SymlinkSafeFileVisitor extends SimpleFileVisitor<Path> {
     if (FileUtil.resolvesOutsideRealRoot(realRoot(), path)) {
       throw new SymlinkException(
           String.format("'%s' resolves outside of '%s' through a symlink", path, root));
+    }
+  }
+
+  /**
+   * Fails if {@code root} contains symlinks that are absolute, traverse outside of {@code root}, or
+   * cannot be resolved (such as dangling symlinks or symlink loops).
+   */
+  public static void checkSymlinksInside(Path root) throws IOException {
+    Path realRoot = root.toRealPath();
+    List<String> outside = new ArrayList<>();
+    Files.walkFileTree(
+        root,
+        new SymlinkSafeFileVisitor(SymlinkPolicy.PRESERVE, root) {
+          @Override
+          protected FileVisitResult visitCheckedFile(Path file, BasicFileAttributes attrs) {
+            if (attrs.isSymbolicLink()) {
+              try {
+                checkSymlinkTargetStaysInsideRoot(root, realRoot, file);
+                checkResolvesInsideRoot(file);
+              } catch (IOException e) {
+                outside.add(root.relativize(file).toString());
+              }
+            }
+            return FileVisitResult.CONTINUE;
+          }
+        });
+    if (!outside.isEmpty()) {
+      Collections.sort(outside);
+      throw new SymlinkException(
+          String.format(
+              "Symlinks that point outside of '%s' or cannot be resolved: %s",
+              root, String.join(", ", outside)));
+    }
+  }
+
+  private static void checkSymlinkTargetStaysInsideRoot(Path root, Path realRoot, Path symlink)
+      throws IOException {
+    Path target = Files.readSymbolicLink(symlink);
+    if (target.isAbsolute()) {
+      throw new SymlinkException(
+          String.format("'%s' is an absolute symlink to '%s'", symlink, target));
+    }
+    Path parent = symlink.toAbsolutePath().getParent();
+    if (parent == null) {
+      throw new SymlinkException(
+          String.format("'%s' resolves outside of '%s' through a symlink", symlink, root));
+    }
+    Path lexical = parent.toRealPath();
+    if (!lexical.startsWith(realRoot)) {
+      throw new SymlinkException(
+          String.format("'%s' resolves outside of '%s' through a symlink", symlink, root));
+    }
+    Path resolved = lexical;
+    for (Path segment : target) {
+      String name = segment.toString();
+      if (name.isEmpty() || name.equals(".")) {
+        continue;
+      }
+      if (name.equals("..")) {
+        if (lexical.equals(realRoot) || resolved.equals(realRoot)) {
+          throw new SymlinkException(
+              String.format("'%s' traverses outside of '%s' via '%s'", symlink, root, target));
+        }
+        lexical = lexical.getParent();
+        resolved = resolved.getParent();
+      } else {
+        lexical = lexical.resolve(name);
+        resolved = resolved.resolve(name);
+        if (Files.isSymbolicLink(resolved)) {
+          resolved = resolved.toRealPath();
+          if (!resolved.startsWith(realRoot)) {
+            throw new SymlinkException(
+                String.format("'%s' traverses outside of '%s' via '%s'", symlink, root, target));
+          }
+        }
+      }
     }
   }
 

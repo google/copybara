@@ -72,6 +72,7 @@ import com.google.copybara.util.InsideGitDirException;
 import com.google.copybara.util.MergeImportTool;
 import com.google.copybara.util.MergeImportTool.MergeRunner;
 import com.google.copybara.util.SymlinkException;
+import com.google.copybara.util.SymlinkSafeFileVisitor;
 import com.google.copybara.util.console.AnsiColor;
 import com.google.copybara.util.console.Console;
 import com.google.copybara.util.console.PrefixConsole;
@@ -694,6 +695,7 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
         showInfoAboutNoop(console);
         throw e;
       }
+      checkSymlinks(checkoutDir);
 
       if (getReverseTransformForCheck() != null) {
         console.progress("Checking that the transformations can be reverted");
@@ -726,6 +728,7 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
             status.throwException(console, getWorkflow().getWorkflowOptions().ignoreNoop);
           }
         }
+        checkSymlinks(reverse);
         String diff;
         try {
           byte[] byteDiff =
@@ -1037,6 +1040,7 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
       try (ProfilerTask ignore = profiler().start("after_merge_transformations")) {
         getWorkflow().afterMergeTransformations.transform(transformWork);
       }
+      checkSymlinks(checkoutDir);
 
       Optional<byte[]> consistencyFile = Optional.empty();
       if (getWorkflow().isConsistencyFileMergeImport()) {
@@ -1208,6 +1212,7 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
           status.throwException(console, getWorkflow().getWorkflowOptions().ignoreNoop);
         }
       }
+      checkSymlinks(baselineWorkdir);
       return baselineWorkdir;
     }
 
@@ -1254,6 +1259,24 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
       if (deleted != 0) {
         processConsole.infoFmt(
             "Removed %d files from workdir that do not match origin_files", deleted);
+      }
+      checkSymlinks(checkoutDir);
+    }
+
+    /**
+     * Fails if a symlink in {@code dir} points outside of it, unless the {@code strict_symlinks}
+     * temporary feature is disabled.
+     */
+    private void checkSymlinks(Path dir) throws IOException, ValidationException {
+      // TODO(hsudhof): Remove the temporary feature once no migration needs to disable it.
+      if (!getWorkflow().getGeneralOptions().isTemporaryFeature("strict_symlinks", true)) {
+        return;
+      }
+      try {
+        SymlinkSafeFileVisitor.checkSymlinksInside(dir);
+      } catch (SymlinkException e) {
+        throw new ValidationException(
+            e.getMessage() + ". Remove them or exclude them from origin_files.", e);
       }
     }
 

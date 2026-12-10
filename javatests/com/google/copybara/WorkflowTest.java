@@ -4079,6 +4079,8 @@ public class WorkflowTest {
 
   @Test
   public void reversibleCheckSymlinkError() throws Exception {
+    // Otherwise the symlink check fails the migration before the reversible check runs.
+    options.general.setTemporaryFeaturesForTest(ImmutableMap.of("strict_symlinks", "false"));
     Path someRoot = Files.createTempDirectory("someRoot");
     Path originPath = someRoot.resolve("origin");
     Files.createDirectories(originPath);
@@ -4125,6 +4127,214 @@ public class WorkflowTest {
                 + "points outside the checkout dir. Consider removing this symlink from your "
                 + "origin_files or, alternatively, set reversible_check = False in your "
                 + "workflow.");
+  }
+
+  @Test
+  public void symlinkOutsideOfCheckout_fails() throws Exception {
+    Migration workflow = symlinkWorkflow(ImmutableMap.of("symlink", "../outside.txt"), "");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> workflow.run(workdir, ImmutableList.of()));
+
+    assertThat(e).hasMessageThat().contains("Symlinks that point outside of");
+    assertThat(e).hasMessageThat().contains(": symlink.");
+  }
+
+  @Test
+  public void symlinkMovedToPointOutsideOfCheckout_fails() throws Exception {
+    Migration workflow =
+        symlinkWorkflow(
+            ImmutableMap.of("a/b/symlink", "../../foo.txt"), "core.move('a/b/symlink', 'symlink')");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> workflow.run(workdir, ImmutableList.of()));
+
+    assertThat(e).hasMessageThat().contains(": symlink.");
+  }
+
+  @Test
+  public void symlinkTraversingOutAndReenteringCheckout_fails() throws Exception {
+    Migration workflow =
+        symlinkWorkflow(ImmutableMap.of("reenter", "../checkout/foo.txt"), "");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> workflow.run(workdir, ImmutableList.of()));
+
+    assertThat(e).hasMessageThat().contains("Symlinks that point outside of");
+    assertThat(e).hasMessageThat().contains(": reenter.");
+  }
+
+  @Test
+  public void symlinkMovedToPointOutsideOfCheckout_inReverseTransform_fails() throws Exception {
+    Path originPath = Files.createTempDirectory("someRoot").resolve("origin");
+    Files.createDirectories(originPath);
+    GitRepository gitOrigin =
+        GitRepository.newRepo(/* verbose= */ true, originPath, getGitEnv()).init();
+    Files.writeString(originPath.resolve("foo.txt"), "a");
+    Files.createDirectories(originPath.resolve("a/b"));
+    Files.createSymbolicLink(originPath.resolve("a/b/symlink"), Path.of("../../foo.txt"));
+    gitOrigin.add().files("foo.txt", "a/b/symlink").run();
+    gitOrigin.commit(
+        "Foo <foo@bara.com>",
+        InstantSource.system().instant().atZone(ZoneId.systemDefault()),
+        "A commit");
+    String config =
+        "core.workflow(\n"
+            + "    name = 'default',\n"
+            + String.format(
+                "    origin = git.origin(url = 'file://%s', ref = '%s'),\n",
+                gitOrigin.getWorkTree(), gitOrigin.getPrimaryBranch())
+            + "    destination = testing.destination(),\n"
+            + "    authoring = "
+            + authoring
+            + ",\n"
+            + "    reversible_check = True,\n"
+            + "    transformations = [\n"
+            + "        core.transform(\n"
+            + "            [core.move('a/b/symlink', 'c/d/symlink')],\n"
+            + "            reversal = [core.move('c/d/symlink', 'symlink')],\n"
+            + "        ),\n"
+            + "    ],\n"
+            + "    mode = '"
+            + WorkflowMode.SQUASH
+            + "',\n"
+            + ")\n";
+    Migration workflow = loadConfig(config).getMigration("default");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> workflow.run(workdir, ImmutableList.of()));
+
+    assertThat(e).hasMessageThat().contains("Symlinks that point outside of");
+    assertThat(e).hasMessageThat().contains(": symlink.");
+  }
+
+  @Test
+  public void symlinkMovedToPointOutsideOfCheckout_inAfterMergeTransformations_fails()
+      throws Exception {
+    Path originPath = Files.createTempDirectory("someRoot").resolve("origin");
+    Files.createDirectories(originPath);
+    GitRepository gitOrigin =
+        GitRepository.newRepo(/* verbose= */ true, originPath, getGitEnv()).init();
+    Files.writeString(originPath.resolve("foo.txt"), "a\n");
+    Files.createDirectories(originPath.resolve("a/b"));
+    Files.createSymbolicLink(originPath.resolve("a/b/symlink"), Path.of("../../foo.txt"));
+    gitOrigin.add().files("foo.txt", "a/b/symlink").run();
+    gitOrigin.commit(
+        "Foo <foo@bara.com>",
+        InstantSource.system().instant().atZone(ZoneId.systemDefault()),
+        "Initial commit");
+    String baselineRev = gitOrigin.parseRef("HEAD");
+    Files.writeString(originPath.resolve("foo.txt"), "b\n");
+    gitOrigin.add().files("foo.txt").run();
+    gitOrigin.commit(
+        "Foo <foo@bara.com>",
+        InstantSource.system().instant().atZone(ZoneId.systemDefault()),
+        "Second commit");
+
+    Path destBase = Files.createTempDirectory("destBase");
+    Files.writeString(destBase.resolve("foo.txt"), "a\n");
+    destination.processed.add(
+        new ProcessedChange(
+            TransformResults.of(destBase, new DummyRevision("1")),
+            ImmutableMap.of("foo.txt", "a\n"),
+            "1",
+            Glob.ALL_FILES,
+            false));
+    options.setLastRevision(baselineRev);
+
+    String config =
+        "core.workflow(\n"
+            + "    name = 'default',\n"
+            + String.format(
+                "    origin = git.origin(url = 'file://%s', ref = '%s'),\n",
+                gitOrigin.getWorkTree(), gitOrigin.getPrimaryBranch())
+            + "    destination = testing.destination(),\n"
+            + "    authoring = "
+            + authoring
+            + ",\n"
+            + "    merge_import = True,\n"
+            + "    after_merge_transformations = [core.move('a/b/symlink', 'symlink')],\n"
+            + "    mode = '"
+            + WorkflowMode.SQUASH
+            + "',\n"
+            + ")\n";
+    Migration workflow = loadConfig(config).getMigration("default");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> workflow.run(workdir, ImmutableList.of()));
+
+    assertThat(e).hasMessageThat().contains("Symlinks that point outside of");
+    assertThat(e).hasMessageThat().contains(": symlink.");
+  }
+
+  @Test
+  public void symlinksInsideOfCheckout_succeed() throws Exception {
+    Migration workflow =
+        symlinkWorkflow(
+            ImmutableMap.of("a/b/symlink", "../../foo.txt"),
+            "core.move('a/b/symlink', 'c/d/symlink')");
+
+    workflow.run(workdir, ImmutableList.of());
+  }
+
+  @Test
+  public void danglingSymlinkInCheckout_fails() throws Exception {
+    Migration workflow = symlinkWorkflow(ImmutableMap.of("dangling", "missing.txt"), "");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> workflow.run(workdir, ImmutableList.of()));
+
+    assertThat(e).hasMessageThat().contains("Symlinks that point outside of");
+    assertThat(e).hasMessageThat().contains(": dangling.");
+  }
+
+  @Test
+  public void strictSymlinksDisabled_symlinksOutsideOfCheckout_migrated() throws Exception {
+    options.general.setTemporaryFeaturesForTest(ImmutableMap.of("strict_symlinks", "false"));
+    Migration workflow =
+        symlinkWorkflow(
+            ImmutableMap.of("symlink", "../outside.txt", "a/b/moved", "../../foo.txt"),
+            "core.move('a/b/moved', 'moved')");
+
+    workflow.run(workdir, ImmutableList.of());
+  }
+
+  private Migration symlinkWorkflow(ImmutableMap<String, String> symlinks, String transformation)
+      throws Exception {
+    Path originPath = Files.createTempDirectory("someRoot").resolve("origin");
+    Files.createDirectories(originPath);
+    GitRepository origin =
+        GitRepository.newRepo(/* verbose= */ true, originPath, getGitEnv()).init();
+    Files.writeString(originPath.resolve("foo.txt"), "a");
+    origin.add().files("foo.txt").run();
+    for (String link : symlinks.keySet()) {
+      Path path = originPath.resolve(link);
+      Files.createDirectories(path.getParent());
+      Files.createSymbolicLink(path, Path.of(symlinks.get(link)));
+      origin.add().files(link).run();
+    }
+    origin.commit(
+        "Foo <foo@bara.com>",
+        InstantSource.system().instant().atZone(ZoneId.systemDefault()),
+        "A commit");
+    String config =
+        "core.workflow(\n"
+            + "    name = 'default',\n"
+            + String.format(
+                "    origin = git.origin(url = 'file://%s', ref = '%s'),\n",
+                origin.getWorkTree(), origin.getPrimaryBranch())
+            + "    destination = testing.destination(),\n"
+            + "    authoring = "
+            + authoring
+            + ",\n"
+            + "    transformations = ["
+            + transformation
+            + "],\n"
+            + "    mode = '"
+            + WorkflowMode.SQUASH
+            + "',\n"
+            + ")\n";
+    return loadConfig(config).getMigration("default");
   }
 
   @Test

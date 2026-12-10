@@ -295,6 +295,66 @@ public class SymlinkSafeFileVisitorTest {
     assertThat(visited).containsExactly("dir/file.txt");
   }
 
+  @Test
+  public void checkSymlinksInside_symlinksInsideOfRoot() throws Exception {
+    write(checkout.resolve("dir/file.txt"));
+    Files.createSymbolicLink(checkout.resolve("file_link"), Path.of("dir/file.txt"));
+    Files.createSymbolicLink(checkout.resolve("dir/parent_link"), Path.of(".."));
+
+    SymlinkSafeFileVisitor.checkSymlinksInside(checkout);
+  }
+
+  @Test
+  public void checkSymlinksInside_symlinksOutsideOfRootOrUnresolvable() throws Exception {
+    write(checkout.resolve("dir/file.txt"));
+    Files.createSymbolicLink(checkout.resolve("dir/outside_link"), outside.resolve("secret.txt"));
+    Files.createSymbolicLink(checkout.resolve("relative_link"), Path.of("../outside"));
+    Files.createSymbolicLink(checkout.resolve("dangling"), Path.of("missing/file.txt"));
+    Files.createSymbolicLink(checkout.resolve("loop"), Path.of("loop"));
+    Files.createSymbolicLink(checkout.resolve("inside_link"), Path.of("dir/file.txt"));
+
+    SymlinkException e =
+        assertThrows(
+            SymlinkException.class, () -> SymlinkSafeFileVisitor.checkSymlinksInside(checkout));
+
+    assertThat(e)
+        .hasMessageThat()
+        .isEqualTo(
+            String.format(
+                "Symlinks that point outside of '%s' or cannot be resolved: dangling,"
+                    + " dir/outside_link, loop, relative_link",
+                checkout));
+  }
+
+  @Test
+  public void checkSymlinksInside_absoluteOrReenteringSymlinks_fails() throws Exception {
+    write(checkout.resolve("dir/file.txt"));
+    String checkoutName = checkout.getFileName().toString();
+    String outsideName = outside.getFileName().toString();
+    Files.createSymbolicLink(checkout.resolve("abs_inside"), checkout.resolve("dir/file.txt"));
+    Files.createSymbolicLink(
+        checkout.resolve("reenter"), Path.of("../" + checkoutName + "/dir/file.txt"));
+    Files.createSymbolicLink(
+        checkout.resolve("reenter_sibling"),
+        Path.of("../" + outsideName + "/../" + checkoutName + "/dir/file.txt"));
+    Files.createSymbolicLink(checkout.resolve("dir/parent_link"), Path.of(".."));
+    Files.createSymbolicLink(
+        checkout.resolve("dir/chained_reenter"),
+        Path.of("parent_link/../" + checkoutName + "/dir/file.txt"));
+
+    SymlinkException e =
+        assertThrows(
+            SymlinkException.class, () -> SymlinkSafeFileVisitor.checkSymlinksInside(checkout));
+
+    assertThat(e)
+        .hasMessageThat()
+        .isEqualTo(
+            String.format(
+                "Symlinks that point outside of '%s' or cannot be resolved: abs_inside,"
+                    + " dir/chained_reenter, reenter, reenter_sibling",
+                checkout));
+  }
+
   private void createSymlinks() throws IOException {
     write(checkout.resolve("dir/file.txt"));
     Files.createSymbolicLink(checkout.resolve("file_link"), Path.of("dir/file.txt"));
