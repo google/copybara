@@ -320,7 +320,7 @@ public final class MergeImportTool {
    * doesn't read or write files outside the workdirs, and records each one so that the merge can
    * fail with the full list.
    */
-  private final class WorkdirEscapeChecker {
+  private static final class WorkdirEscapeChecker {
 
     private final FileUtil.SymlinkEscapeChecker checker;
     private final String workdirName;

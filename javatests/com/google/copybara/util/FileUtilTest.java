@@ -448,12 +448,14 @@ public class FileUtilTest {
     assertThat(checker.escapes(root.resolve("dir_link/new.txt"))).isTrue();
     // Relative paths and the filesystem root have no parent.
     FileUtil.SymlinkEscapeChecker cwdChecker =
-        new FileUtil.SymlinkEscapeChecker(Paths.get("").toAbsolutePath());
-    assertThat(cwdChecker.escapes(Paths.get("new.txt"))).isFalse();
+        new FileUtil.SymlinkEscapeChecker(Path.of("").toAbsolutePath());
+    assertThat(cwdChecker.escapes(Path.of("new.txt"))).isFalse();
     assertThat(checker.escapes(root.getRoot())).isTrue();
     // '..' isn't normalized away, so 'dir_link/..' can't pass as inside.
     assertThrows(
         IllegalArgumentException.class,
         () -> checker.escapes(root.resolve("dir_link/../dir/new.txt")));
+    // A trailing '..' is rejected too, even though getParent() would drop it.
+    assertThrows(IllegalArgumentException.class, () -> checker.escapes(root.resolve("..")));
   }
 }

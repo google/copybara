@@ -577,9 +577,7 @@ public final class FileUtil {
    * @throws IllegalArgumentException if {@code path} contains a {@code ..} segment
    */
   public static boolean resolvesOutsideRoot(Path root, Path path) throws IOException {
-    for (Path segment : path) {
-      checkArgument(!segment.toString().equals(".."), "Path must not contain '..': %s", path);
-    }
+    checkNoDotDot(path);
     Path realRoot = root.toRealPath();
     Path existing = path.toAbsolutePath().normalize();
     while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
@@ -592,6 +590,12 @@ public final class FileUtil {
       return !existing.toRealPath().startsWith(realRoot);
     } catch (NoSuchFileException e) {
       return true;
+    }
+  }
+
+  private static void checkNoDotDot(Path path) {
+    for (Path segment : path) {
+      checkArgument(!segment.toString().equals(".."), "Path must not contain '..': %s", path);
     }
   }
 
@@ -624,7 +628,9 @@ public final class FileUtil {
      * @throws IllegalArgumentException if {@code path} contains a {@code ..} segment
      */
     public boolean escapes(Path path) throws IOException {
-      // Absolute so relative paths have a parent. Not normalized: resolvesOutsideRoot rejects '..'.
+      // Checked here because getParent() would drop a trailing '..' (e.g. "root/..").
+      checkNoDotDot(path);
+      // Absolute so relative paths have a parent. Not normalized, since '..' is rejected above.
       Path absolute = path.toAbsolutePath();
       Path parent = absolute.getParent();
       if (parent == null || Files.isSymbolicLink(absolute)) {
