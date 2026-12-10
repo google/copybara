@@ -21,6 +21,7 @@ import static org.junit.Assert.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import net.starlark.java.eval.EvalException;
 import org.junit.Before;
@@ -84,6 +85,46 @@ public final class CheckoutPathTest {
     assertThat(Files.exists(toDeleteAbsolute)).isFalse();
     assertThat(Files.exists(siblingAbsolute)).isFalse();
     assertThat(Files.exists(willRemainAbsolute)).isFalse();
+  }
+
+  @Test
+  public void testRemove_throughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createTempDirectory("outside");
+    Path file = Files.writeString(outside.resolve("file.txt"), "content");
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    CheckoutPath underTest = new CheckoutPath(Path.of("link/file.txt"), checkoutDir);
+
+    EvalException e = assertThrows(EvalException.class, underTest::remove);
+
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(file)).isTrue();
+  }
+
+  @Test
+  public void testRmDir_throughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createTempDirectory("outside");
+    Path file = Files.createDirectories(outside.resolve("dir")).resolve("file.txt");
+    Files.writeString(file, "content");
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    CheckoutPath underTest = new CheckoutPath(Path.of("link/dir"), checkoutDir);
+
+    assertThrows(EvalException.class, () -> underTest.rmDir(/* recursive= */ true));
+    assertThrows(EvalException.class, () -> underTest.rmDir(/* recursive= */ false));
+
+    assertThat(Files.exists(file)).isTrue();
+  }
+
+  @Test
+  public void testRemove_symlinkOutsideOfCheckout_removesTheSymlink() throws Exception {
+    Path outside = Files.createTempDirectory("outside");
+    Path target = Files.writeString(outside.resolve("file.txt"), "content");
+    Path link = Files.createSymbolicLink(checkoutDir.resolve("link"), target);
+    CheckoutPath underTest = new CheckoutPath(Path.of("link"), checkoutDir);
+
+    underTest.remove();
+
+    assertThat(Files.exists(link, LinkOption.NOFOLLOW_LINKS)).isFalse();
+    assertThat(Files.exists(target)).isTrue();
   }
 
   @Test

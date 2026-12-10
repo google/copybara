@@ -219,6 +219,7 @@ public class CheckoutPath implements Comparable<CheckoutPath>, StarlarkValue {
 
   @StarlarkMethod(name = "remove", doc = "Delete self")
   public void remove() throws ValidationException, EvalException {
+    checkParentInsideCheckout();
     try {
       Files.delete(checkoutDir.resolve(path));
     } catch (IOException e) {
@@ -242,6 +243,7 @@ public class CheckoutPath implements Comparable<CheckoutPath>, StarlarkValue {
             defaultValue = "False")
       })
   public void rmDir(boolean recursive) throws ValidationException, EvalException {
+    checkParentInsideCheckout();
     try {
       if (!Files.exists(checkoutDir.resolve(path))) {
         return;
@@ -268,6 +270,25 @@ public class CheckoutPath implements Comparable<CheckoutPath>, StarlarkValue {
 
   public Path getPath() {
     return path;
+  }
+
+  /**
+   * Fails if one of the parents of this path is a symlink that leads outside of the checkout
+   * directory. Deleting a symlink deletes the symlink itself, but follows the symlinks in its
+   * parents.
+   */
+  private void checkParentInsideCheckout() throws EvalException {
+    Path fullPath = checkoutDir.resolve(path);
+    Path target = path.toString().isEmpty() ? fullPath : fullPath.getParent();
+    try {
+      if (FileUtil.resolvesOutsideRoot(checkoutDir, target)) {
+        throw Starlark.errorf(
+            "Cannot delete %s: '%s' resolves outside of '%s' through a symlink",
+            path, target, checkoutDir);
+      }
+    } catch (IOException e) {
+      throw Starlark.errorf("Cannot delete %s: %s", path, e.getMessage());
+    }
   }
 
   public Path getCheckoutDir() {
