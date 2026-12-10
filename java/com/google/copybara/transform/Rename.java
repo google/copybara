@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023 Google Inc.
+ * Copyright (C) 2023 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -26,6 +26,7 @@ import com.google.copybara.TransformationStatus;
 import com.google.copybara.exception.NonReversibleValidationException;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
+import com.google.copybara.util.FileUtil;
 import com.google.copybara.util.Glob;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -63,23 +64,27 @@ public class Rename implements Transformation {
       if (!Files.isRegularFile(file)) {
         continue;
       }
-      Path destination;
-      if (suffix) {
-        if (!file.toString().endsWith(before)) {
-          continue;
-        }
-        destination = file.getFileSystem()
-            .getPath(file.toString().replace(before, after)).normalize();
-      } else {
-        if (!file.endsWith(before)) {
-          continue;
-        }
-        destination = file.getFileSystem()
-            .getPath(file.toString().replace(before, after)).normalize();
+      String path = file.toString();
+      if (suffix ? !path.endsWith(before) : !file.endsWith(before)) {
+        continue;
       }
-      checkCondition(destination.startsWith(p.getCheckoutDir()),
+      // Replace the end of the path that matched, not other occurrences of 'before' in it.
+      String matched = suffix ? before : file.getFileSystem().getPath(before).toString();
+      Path destination =
+          file.getFileSystem()
+              .getPath(path.substring(0, path.length() - matched.length()) + after)
+              .normalize();
+      checkCondition(
+          destination.startsWith(p.getCheckoutDir()) && !destination.equals(p.getCheckoutDir()),
           "Destination file for " + destination
               + " is out of the checkout directory");
+      // Moving replaces a symlink at the destination itself, but follows symlinks in its parents.
+      if (FileUtil.resolvesOutsideRoot(p.getCheckoutDir(), destination.getParent())) {
+        throw new ValidationException(
+            String.format(
+                "Cannot rename '%s': '%s' resolves outside of '%s' through a symlink",
+                p.getPath(), destination.getParent(), p.getCheckoutDir()));
+      }
       noop = false;
       if (overwrite) {
         Files.move(file, destination, REPLACE_EXISTING);

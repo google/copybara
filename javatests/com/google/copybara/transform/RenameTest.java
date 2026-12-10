@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2016 Google Inc.
+ * Copyright (C) 2016 Google LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -147,6 +147,55 @@ public class RenameTest {
         .containsNoMoreFiles();
 
     assertThrows(NonReversibleValidationException.class, t::reverse);
+  }
+
+  @Test
+  public void testSuffix_onlyReplacesTheEndOfThePath() throws Exception {
+    write("dir.md/file.md", "1");
+
+    var _ = run("before = '.md'", "after = '.txt'", "suffix = True");
+
+    assertThatPath(checkoutDir).containsFile("dir.md/file.txt", "1").containsNoMoreFiles();
+  }
+
+  @Test
+  public void testSuffix_notMovedIntoSymlinkedDirectory() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createSymbolicLink(checkoutDir.resolve("dir"), outside);
+    write("dir.tmpl/file.tmpl", "1");
+
+    var _ = run("before = '.tmpl'", "after = ''", "suffix = True");
+
+    assertThatPath(checkoutDir).containsFile("dir.tmpl/file", "1");
+    assertThat(Files.exists(outside.resolve("file"))).isFalse();
+  }
+
+  @Test
+  public void testDestinationThroughSymlinkOutsideOfCheckout_fails() throws Exception {
+    Path outside = Files.createDirectories(checkoutDir.getFileSystem().getPath("/outside"));
+    Files.createSymbolicLink(checkoutDir.resolve("link"), outside);
+    write("foo.txt", "1");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class, () -> run("before = 'foo.txt'", "after = 'link/foo.txt'"));
+
+    assertThat(e).hasMessageThat().contains("resolves outside of");
+    assertThat(Files.exists(outside.resolve("foo.txt"))).isFalse();
+    assertThatPath(checkoutDir).containsFile("foo.txt", "1");
+  }
+
+  @Test
+  public void destinationEqualsCheckoutDir_fails() throws Exception {
+    write(".tmpl", "1");
+
+    ValidationException e =
+        assertThrows(
+            ValidationException.class,
+            () -> run("before = '.tmpl'", "after = ''", "suffix = True"));
+
+    assertThat(e).hasMessageThat().contains("is out of the checkout directory");
+    assertThatPath(checkoutDir).containsFile(".tmpl", "1");
   }
 
   private Transformation run(String... fields) throws Exception {
