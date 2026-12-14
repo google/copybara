@@ -20,9 +20,11 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static com.google.common.base.Preconditions.checkState;
 
 import com.google.copybara.exception.RepoException;
+import com.google.copybara.exception.ValidationException;
 import com.google.copybara.jj.JjOptions;
 import com.google.copybara.jj.JjRepository;
 import com.google.copybara.jj.JjRepositoryHandle;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.Console;
 import java.nio.file.Path;
 import javax.annotation.Nullable;
@@ -39,19 +41,25 @@ final class LazyJjRepository implements LazyResourceLoader<JjRepository>, AutoCl
 
   private final JjOptions jjOptions;
   private final Path workdir;
+  private final Glob destinationFiles;
+  private final String destinationType;
   @Nullable private JjRepositoryHandle handle;
   private boolean closed;
 
-  LazyJjRepository(JjOptions jjOptions, Path workdir) {
+  LazyJjRepository(
+      JjOptions jjOptions, Path workdir, Glob destinationFiles, String destinationType) {
     this.jjOptions = checkNotNull(jjOptions);
     this.workdir = checkNotNull(workdir);
+    this.destinationFiles = checkNotNull(destinationFiles);
+    this.destinationType = checkNotNull(destinationType);
   }
 
   @Override
-  public JjRepository load(@Nullable Console console) throws RepoException {
+  public JjRepository load(@Nullable Console console) throws RepoException, ValidationException {
     checkState(!closed, "jj repository is already closed");
     if (handle == null) {
-      handle = checkNotNull(jjOptions.createRepo(workdir, console));
+      handle =
+          checkNotNull(jjOptions.createRepo(workdir, console, destinationFiles, destinationType));
     }
     return handle.repo();
   }

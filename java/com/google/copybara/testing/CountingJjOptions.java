@@ -23,6 +23,7 @@ import com.google.copybara.jj.CliJjRepository;
 import com.google.copybara.jj.JjOptions;
 import com.google.copybara.jj.JjRepository;
 import com.google.copybara.jj.JjRepositoryHandle;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.Console;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -41,14 +42,19 @@ public final class CountingJjOptions extends JjOptions {
   public final AtomicInteger opens = new AtomicInteger();
   public final AtomicInteger closes = new AtomicInteger();
   @Nullable public RepoException closeException;
+  @Nullable public volatile Glob lastDestinationFiles;
+  @Nullable public volatile String lastDestinationType;
 
   public CountingJjOptions(GeneralOptions generalOptions) {
     super(generalOptions);
   }
 
   @Override
-  public JjRepositoryHandle createRepo(Path workdir, Console console) {
+  public JjRepositoryHandle createRepo(
+      Path workdir, Console console, Glob destinationFiles, String destinationType) {
     opens.incrementAndGet();
+    lastDestinationFiles = destinationFiles;
+    lastDestinationType = destinationType;
     JjRepository repo =
         new CliJjRepository(
             workdir.resolve("jj_repo"),

@@ -22,6 +22,8 @@ import com.google.common.base.Preconditions;
 import com.google.copybara.GeneralOptions;
 import com.google.copybara.Option;
 import com.google.copybara.exception.RepoException;
+import com.google.copybara.exception.ValidationException;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.Console;
 import java.nio.file.Path;
 
@@ -53,12 +55,21 @@ public class JjOptions implements Option {
   }
 
   /**
-   * Creates and initializes a local {@link JjRepository} in a subdirectory of {@code workdir},
-   * returning a closeable handle to it.
+   * Creates and initializes a {@link JjRepository} for one migration step, returning a closeable
+   * handle to it.
+   *
+   * <p>{@code destinationFiles} and {@code destinationType} are the workflow's {@code
+   * destination_files} and destination type. Remote backends may use them, for example to decide
+   * whether they handle this destination and which paths they manage. This CLI implementation
+   * ignores both and creates the repository under {@code workdir/jj_repo}.
    */
-  public JjRepositoryHandle createRepo(Path workdir, Console console) throws RepoException {
+  public JjRepositoryHandle createRepo(
+      Path workdir, Console console, Glob destinationFiles, String destinationType)
+      throws RepoException, ValidationException {
     Preconditions.checkNotNull(workdir);
     Preconditions.checkNotNull(console);
+    Preconditions.checkNotNull(destinationFiles);
+    Preconditions.checkNotNull(destinationType);
 
     Path repoDir = workdir.resolve(JJ_REPO_SUBDIR);
     console.verboseFmt("Initializing jj repository at %s", repoDir);

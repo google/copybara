@@ -850,6 +850,39 @@ public class WorkflowTest {
   }
 
   @Test
+  public void jjRepo_passesWorkflowDestinationFilesAndType() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    options.jj = jjOptions;
+    origin.singleFileChange(/* timestamp= */ 42, "one commit", "foo/bar.txt", "1");
+    SkylarkTestExecutor exec = skylark.withStaticModules(ImmutableSet.of(ThrowingCallable.class));
+    Workflow<?, ?> workflow =
+        (Workflow<?, ?>)
+            exec.loadConfig(
+                    """
+                    def use_jj(ctx):
+                      dynamic_test.use_jj_repo(ctx)
+
+                    core.workflow(
+                        name = 'default',
+                        authoring = %s,
+                        origin = testing.origin(),
+                        destination = testing.destination(),
+                        destination_files = glob(['foo/**']),
+                        transformations = [use_jj],
+                    )
+                    """
+                        .formatted(authoring))
+                .getMigration("default");
+
+    workflow.run(workdir, ImmutableList.of(HEAD));
+
+    assertThat(jjOptions.opens.get()).isEqualTo(1);
+    assertThat(jjOptions.lastDestinationFiles)
+        .isEqualTo(Glob.createGlob(ImmutableList.of("foo/**")));
+    assertThat(jjOptions.lastDestinationType).isEqualTo(destination.getType());
+  }
+
+  @Test
   public void testEmptyDescriptionForFolderDestination() throws Exception {
     origin.singleFileChange(/*timestamp=*/44, "commit 1", "bar.txt", "1");
     options

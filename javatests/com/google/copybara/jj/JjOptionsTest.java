@@ -21,6 +21,7 @@ import static com.google.common.truth.Truth.assertThat;
 import com.beust.jcommander.JCommander;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.testing.OptionsBuilder;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.testing.TestingConsole;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,7 +74,9 @@ public final class JjOptionsTest {
     options.jj.committerName = "Bara Kopi";
     options.jj.committerEmail = "bara@kopi.io";
 
-    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console).repo();
+    CliJjRepository repo =
+        (CliJjRepository)
+            options.jj.createRepo(workdir, console, Glob.ALL_FILES, "testing.destination").repo();
 
     assertThat(getRepoConfig(repo, "user.name")).isEqualTo("Bara Kopi");
     assertThat(getRepoConfig(repo, "user.email")).isEqualTo("bara@kopi.io");
@@ -83,7 +86,9 @@ public final class JjOptionsTest {
 
   @Test
   public void createRepo_withoutCommitterOptions_doesNotSetRepoUserAndEmail() throws Exception {
-    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console).repo();
+    CliJjRepository repo =
+        (CliJjRepository)
+            options.jj.createRepo(workdir, console, Glob.ALL_FILES, "testing.destination").repo();
 
     String repoConfig = getRepoScopedConfig(repo);
     assertThat(repoConfig).doesNotContain("user.name");
@@ -92,7 +97,9 @@ public final class JjOptionsTest {
 
   @Test
   public void createRepo_initializesNonColocatedRepo() throws Exception {
-    CliJjRepository repo = (CliJjRepository) options.jj.createRepo(workdir, console).repo();
+    CliJjRepository repo =
+        (CliJjRepository)
+            options.jj.createRepo(workdir, console, Glob.ALL_FILES, "testing.destination").repo();
 
     assertThat(repo.getRepoDir().toString()).isEqualTo(workdir.resolve("jj_repo").toString());
     assertThat(Files.isDirectory(repo.getRepoDir().resolve(".jj/repo"))).isTrue();
@@ -102,7 +109,8 @@ public final class JjOptionsTest {
   @Test
   public void createRepo_closeIsNoOp() throws Exception {
     CliJjRepository repo;
-    try (JjRepositoryHandle handle = options.jj.createRepo(workdir, console)) {
+    try (JjRepositoryHandle handle =
+        options.jj.createRepo(workdir, console, Glob.ALL_FILES, "testing.destination")) {
       repo = (CliJjRepository) handle.repo();
     }
 

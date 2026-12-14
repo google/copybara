@@ -571,7 +571,12 @@ public final class JjRebaseTransformationTest {
   private TransformWork newWork(DestinationReader destinationReader) {
     return TransformWorks.of(checkoutDir, "message", console, destinationReader)
         .withJjRepository(
-            LazyResourceLoader.memoized(c -> options.jj.createRepo(workdir, c).repo()))
+            LazyResourceLoader.memoized(
+                c ->
+                    options
+                        .jj
+                        .createRepo(workdir, c, Glob.ALL_FILES, "testing.destination")
+                        .repo()))
         .withDestinationFiles(Glob.ALL_FILES);
   }
 

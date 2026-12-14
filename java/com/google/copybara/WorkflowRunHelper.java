@@ -1312,7 +1312,11 @@ public class WorkflowRunHelper<O extends Revision, D extends Revision> {
      * it is opened.
      */
     private LazyJjRepository createJjRepoLoader() {
-      return new LazyJjRepository(getWorkflow().getJjOptions(), workdir);
+      return new LazyJjRepository(
+          getWorkflow().getJjOptions(),
+          workdir,
+          getDestinationFiles(),
+          getWorkflow().getDestination().getType());
     }
 
     private void copyForReverseCheck(Path from, Path to) throws IOException, ValidationException {

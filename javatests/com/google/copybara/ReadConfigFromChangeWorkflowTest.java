@@ -19,20 +19,28 @@ package com.google.copybara;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 import com.google.copybara.config.Config;
 import com.google.copybara.config.ConfigValidator;
 import com.google.copybara.config.ValidationResult;
+import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
 import com.google.copybara.revision.Revision;
+import com.google.copybara.testing.CountingJjOptions;
 import com.google.copybara.testing.DummyOrigin;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.testing.RecordsProcessCallDestination;
 import com.google.copybara.testing.RecordsProcessCallDestination.DestinationInfoImpl;
 import com.google.copybara.testing.SkylarkTestExecutor;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.Console;
 import com.google.copybara.util.console.StarlarkMode;
 import java.io.IOException;
 import java.nio.file.Files;
+import net.starlark.java.annot.Param;
+import net.starlark.java.annot.StarlarkBuiltin;
+import net.starlark.java.annot.StarlarkMethod;
+import net.starlark.java.eval.StarlarkValue;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -117,12 +125,78 @@ public class ReadConfigFromChangeWorkflowTest {
   }
 
   @Test
+  public void jjRepo_createdWithChangeConfigDestinationFiles() throws Exception {
+    CountingJjOptions jjOptions = new CountingJjOptions(options.general);
+    options.jj = jjOptions;
+    options.workflowOptions.lastRevision = "0";
+    skylark = new SkylarkTestExecutor(options).withStaticModules(ImmutableSet.of(JjTest.class));
+    String headConfig = jjWorkflow("head");
+    ConfigLoader changeConfigLoader =
+        new ConfigLoader(
+            skylark.createModuleSet(),
+            skylark.createConfigFile("copy.bara.sky", headConfig),
+            options.general.getStarlarkMode()) {
+          @Override
+          protected Config doLoadForRevision(Console console, Revision revision)
+              throws ValidationException {
+            try {
+              return skylark.loadConfig(jjWorkflow("change"));
+            } catch (IOException e) {
+              throw new AssertionError("Should not fail", e);
+            }
+          }
+        };
+    ReadConfigFromChangeWorkflow<?, ?> wf =
+        new ReadConfigFromChangeWorkflow<>(
+            (Workflow<?, ?>) skylark.loadConfig(headConfig).getMigration("default"),
+            options.build(),
+            changeConfigLoader,
+            new ConfigValidator() {});
+    origin.singleFileChange(0, "base", "change/a", "0");
+    origin.singleFileChange(1, "one", "change/a", "1");
+
+    wf.run(Files.createTempDirectory("workdir"), ImmutableList.of("1"));
+
+    assertThat(jjOptions.lastDestinationFiles)
+        .isEqualTo(Glob.createGlob(ImmutableList.of("change/**")));
+  }
+
+  @Test
   public void testGetDefinitionStack() throws Exception {
     String configCode = mutatingWorkflow("*");
     Config cfg = skylark.loadConfig(configCode);
     Workflow<?, ?> wf = (Workflow<?, ?>) cfg.getMigration("default");
     assertThat(wf.getDefinitionStack().get(0).location.file()).matches("copy\\.bara\\.sky");
     assertThat(wf.getDefinitionStack().get(1).name).matches("workflow");
+  }
+
+  private static String jjWorkflow(String dir) {
+    return """
+    def _use_jj(ctx):
+        jj_test.use_jj_repo(ctx)
+    core.workflow(
+        name = 'default',
+        origin = testing.origin(),
+        origin_files = glob(['%1$s/**']),
+        destination_files = glob(['%1$s/**']),
+        destination = testing.destination(),
+        transformations = [_use_jj],
+        authoring = authoring.pass_thru('foo <foo@foo.com>')
+    )\
+    """
+        .formatted(dir);
+  }
+
+  /** Loads the workflow's jj repository from a transformation. */
+  @StarlarkBuiltin(name = "jj_test", documented = false, doc = "Test helpers.")
+  public static final class JjTest implements StarlarkValue {
+    @StarlarkMethod(
+        name = "use_jj_repo",
+        documented = false,
+        parameters = {@Param(name = "ctx")})
+    public void useJjRepo(TransformWork work) throws RepoException, ValidationException {
+      var _ = work.getJjRepository();
+    }
   }
 
   private String mutatingWorkflow(String suffix) {

@@ -19,9 +19,11 @@ package com.google.copybara;
 import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.assertThrows;
 
+import com.google.common.collect.ImmutableList;
 import com.google.copybara.jj.JjRepository;
 import com.google.copybara.testing.CountingJjOptions;
 import com.google.copybara.testing.OptionsBuilder;
+import com.google.copybara.util.Glob;
 import com.google.copybara.util.console.testing.TestingConsole;
 import java.nio.file.Path;
 import org.junit.Before;
@@ -49,7 +51,9 @@ public final class LazyJjRepositoryTest {
 
   @Test
   public void load_createsOnceAndCloseClosesOnce() throws Exception {
-    try (LazyJjRepository lazyRepo = new LazyJjRepository(jjOptions, workdir)) {
+    Glob destinationFiles = Glob.createGlob(ImmutableList.of("foo/**"));
+    try (LazyJjRepository lazyRepo =
+        new LazyJjRepository(jjOptions, workdir, destinationFiles, "testing.destination")) {
       JjRepository repo = lazyRepo.load(console);
       assertThat(lazyRepo.load(console)).isSameInstanceAs(repo);
       lazyRepo.close();
@@ -57,11 +61,14 @@ public final class LazyJjRepositoryTest {
 
     assertThat(jjOptions.opens.get()).isEqualTo(1);
     assertThat(jjOptions.closes.get()).isEqualTo(1);
+    assertThat(jjOptions.lastDestinationFiles).isEqualTo(destinationFiles);
+    assertThat(jjOptions.lastDestinationType).isEqualTo("testing.destination");
   }
 
   @Test
   public void close_withoutLoad_createsNothingAndBlocksLaterLoads() throws Exception {
-    LazyJjRepository lazyRepo = new LazyJjRepository(jjOptions, workdir);
+    LazyJjRepository lazyRepo =
+        new LazyJjRepository(jjOptions, workdir, Glob.ALL_FILES, "testing.destination");
 
     lazyRepo.close();
 
