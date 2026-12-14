@@ -3167,52 +3167,6 @@ public class WorkflowTest {
   }
 
   @Test
-  public void mergeImport_iterativeMode_withTemporaryFeatureFlag() throws Exception {
-    options.general.setTemporaryFeaturesForTest(
-        ImmutableMap.of("experimental_iterative_merge_import", "true"));
-    skylark = new SkylarkTestExecutor(options);
-    transformations = ImmutableList.of();
-    mergeImport =
-        """
-        core.merge_import_config(
-          package_path = "",
-          use_consistency_file = True,
-        )\
-        """;
-    consistencyFilePath = "\"foo.bara.consistency\"";
-
-    Path testDir = Files.createTempDirectory("merge_import_iterative_flag");
-    Path base1 = Files.createDirectories(testDir.resolve("base1"));
-    writeFile(base1, "foo.txt", "a\nb\nc\n");
-    origin.addChange(0, base1, "base change", true);
-
-    Path base2 = Files.createDirectories(testDir.resolve("base2"));
-    FileUtil.copyFilesRecursively(base1, base2, CopySymlinkStrategy.FAIL_OUTSIDE_SYMLINKS);
-    writeFile(base2, "foo.txt", "a\nb\nMODIFIED\nc\n");
-    origin.addChange(1, base2, "change 1", true);
-
-    Path base3 = Files.createDirectories(testDir.resolve("base3"));
-    FileUtil.copyFilesRecursively(base2, base3, CopySymlinkStrategy.FAIL_OUTSIDE_SYMLINKS);
-    writeFile(base3, "bar.txt", "new file");
-    origin.addChange(2, base3, "change 2", true);
-
-    options.workflowOptions.lastRevision = origin.changes.get(0).asString();
-
-    Workflow<?, ?> workflow = skylarkWorkflow("default", WorkflowMode.ITERATIVE);
-    workflow.run(workdir, ImmutableList.of(origin.changes.get(2).asString()));
-
-    assertThat(destination.processed).hasSize(2);
-    assertThat(destination.processed.get(0).getChangesSummary()).contains("change 1");
-    assertThat(destination.processed.get(1).getChangesSummary()).contains("change 2");
-    console()
-        .assertThat()
-        .onceInLog(
-            MessageType.WARNING,
-            "The 'experimental_iterative_merge_import' temporary feature flag is deprecated and"
-                + " will be removed soon.");
-  }
-
-  @Test
   public void mergeImport_iterativeMode_withSkippedChanges() throws Exception {
     skylark = new SkylarkTestExecutor(options);
     transformations = ImmutableList.of();

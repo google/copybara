@@ -183,17 +183,6 @@ public enum WorkflowMode {
 
       runHelper.maybeValidateRepoInLastRevState(/*metadata=*/null);
 
-      if (runHelper
-          .getGeneralOptions()
-          .isTemporaryFeature("experimental_iterative_merge_import", false)) {
-        runHelper
-            .getConsole()
-            .warn(
-                "The 'experimental_iterative_merge_import' temporary feature flag is deprecated and"
-                    + " will be removed soon.");
-      }
-
-      // We are ignoring the flag value as part of the rollout of its removal.
       O originBaseline =
           runHelper.isMergeImport() ? runHelper.getOriginBaselineForMergeImport(lastRev) : null;
 
