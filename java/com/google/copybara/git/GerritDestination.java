@@ -502,6 +502,15 @@ public final class GerritDestination implements Destination<GitRevision> {
     }
 
     @Override
+    public ImmutableList<String> getPushOptions(String pushReference) {
+      if (!pushReference.startsWith("refs/for/")) {
+        // Pushing directly to the branch: there is no change to attach the options to.
+        return ImmutableList.of();
+      }
+      return gerritOptions.getChangePushOptions(gerritSubmit);
+    }
+
+    @Override
     public ImmutableList<DestinationEffect> afterPush(String serverResponse,
         MessageInfo messageInfo, GitRevision pushedRevision,
         List<? extends Change<?>> originChanges) throws ValidationException, RepoException {

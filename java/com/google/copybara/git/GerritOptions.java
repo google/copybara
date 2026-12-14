@@ -26,6 +26,7 @@ import com.google.api.client.http.HttpTransport;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
 import com.google.copybara.GeneralOptions;
 import com.google.copybara.LazyResourceLoader;
 import com.google.copybara.Option;
@@ -104,6 +105,23 @@ public class GerritOptions implements Option {
       + " field instead.", hidden = true)
   @Deprecated
   protected boolean noRevIdDEPRECATED = false;
+
+  /**
+   * Returns additional {@code git push} options to send when pushing a change to {@code
+   * refs/for/}.
+   *
+   * <p>Override this method in a class for a specific Gerrit implementation that needs to tell the
+   * server more about the change being pushed. The options are sent after the user supplied push
+   * options and are not checked against the allowed user push options.
+   *
+   * <p>The push might create a new change or add a patch set to an existing one. Implementations
+   * should not need to tell the two apart.
+   *
+   * @param gerritSubmit whether Copybara submits the change itself right after pushing it
+   */
+  public ImmutableList<String> getChangePushOptions(boolean gerritSubmit) {
+    return ImmutableList.of();
+  }
 
   /**
    * Returns a lazy supplier of {@link GerritApi}.

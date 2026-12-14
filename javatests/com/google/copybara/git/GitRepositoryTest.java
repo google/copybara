@@ -1671,6 +1671,45 @@ public class GitRepositoryTest {
   }
 
   @Test
+  public void testPushWithDestinationOptions_onlyUserOptionsValidated() throws Exception {
+    GitRepository localRepository =
+        GitRepository.newBareRepo(
+                gitDir,
+                getGitEnv(),
+                /* verbose= */ true,
+                DEFAULT_TIMEOUT,
+                /* noVerify= */ false,
+                new GitRepository.PushOptionsValidator(
+                    Optional.of(ImmutableList.of("allowed_push_option"))))
+            .withWorkTree(workdir);
+
+    PushCmd cmd =
+        localRepository
+            .push()
+            .withPushOptions(
+                ImmutableList.of("allowed_push_option"),
+                ImmutableList.of("destination_push_option=value"));
+
+    assertThat(cmd.pushOptions())
+        .containsExactly("allowed_push_option", "destination_push_option=value")
+        .inOrder();
+    assertThrows(
+        ValidationException.class,
+        () ->
+            localRepository
+                .push()
+                .withPushOptions(
+                    ImmutableList.of("destination_push_option=value"),
+                    ImmutableList.of("destination_push_option=value")));
+    assertThrows(
+        ValidationException.class,
+        () ->
+            localRepository
+                .push()
+                .withPushOptions(ImmutableList.of("destination_push_option=value")));
+  }
+
+  @Test
   public void testPushWithAllowedOptionsButUnsupportedRemote() throws Exception {
     GitRepository remote =
         GitRepository.newBareRepo(

@@ -2584,9 +2584,36 @@ public class GitRepository {
     @CheckReturnValue
     public PushCmd withPushOptions(ImmutableList<String> newPushOptions)
         throws ValidationException {
-      pushOptionsValidator.validate(newPushOptions);
+      return withPushOptions(newPushOptions, /* destinationPushOptions= */ ImmutableList.of());
+    }
+
+    /**
+     * Returns a new instance of {@code PushCmd} with {@code userPushOptions} followed by {@code
+     * destinationPushOptions}.
+     *
+     * @param userPushOptions - the push options supplied by the user. They are always validated.
+     * @param destinationPushOptions - the push options computed by Copybara itself. They are not
+     *     validated and are sent after {@code userPushOptions}.
+     * @throws ValidationException if {@code userPushOptions} fails validation against a set {@code
+     *     this.pushOptionsValidator}
+     */
+    @CheckReturnValue
+    public PushCmd withPushOptions(
+        ImmutableList<String> userPushOptions, ImmutableList<String> destinationPushOptions)
+        throws ValidationException {
+      pushOptionsValidator.validate(userPushOptions);
       return new PushCmd(
-          repo, url, this.refspecs, prune, force, forceLease, newPushOptions, pushOptionsValidator);
+          repo,
+          url,
+          this.refspecs,
+          prune,
+          force,
+          forceLease,
+          ImmutableList.<String>builder()
+              .addAll(userPushOptions)
+              .addAll(destinationPushOptions)
+              .build(),
+          pushOptionsValidator);
     }
 
     /**

@@ -1906,6 +1906,75 @@ public class GerritDestinationTest {
         .isEqualTo("https://some.url.google.com/1234");
   }
 
+  @Test
+  public void testPushOptions_changeForReview() throws Exception {
+    assertThat(
+            writeHookWithEchoPushOptions(/* gerritSubmit= */ false)
+                .getPushOptions("refs/for/master%hashtag=foo"))
+        .containsExactly("gerritSubmit=false");
+    assertThat(
+            writeHookWithEchoPushOptions(/* gerritSubmit= */ true)
+                .getPushOptions("refs/for/master%hashtag=foo"))
+        .containsExactly("gerritSubmit=true");
+  }
+
+  @Test
+  public void testPushOptions_directPush() throws Exception {
+    assertThat(
+            writeHookWithEchoPushOptions(/* gerritSubmit= */ false)
+                .getPushOptions("refs/heads/master"))
+        .isEmpty();
+  }
+
+  @Test
+  public void testPushOptions_sentOnPush() throws Exception {
+    fetch = "master";
+    options.gerrit =
+        new GerritOptions(options.general, options.git) {
+          @Override
+          public ImmutableList<String> getChangePushOptions(boolean gerritSubmit) {
+            return ImmutableList.of("example_push_option");
+          }
+        };
+    // Avoids having to mock the Gerrit API.
+    options.gerrit.gerritChangeId = CONSTANT_CHANGE_ID;
+    options.setForce(true);
+    writeFile(workdir, "file", "some content");
+
+    RepoException expected =
+        assertThrows(RepoException.class, () -> process(new DummyRevision("origin_ref")));
+
+    // The fake remote doesn't support push options, so the error shows the command that was run.
+    assertThat(expected).hasMessageThat().contains("--push-option=example_push_option");
+  }
+
+  private GerritWriteHook writeHookWithEchoPushOptions(boolean gerritSubmit) {
+    GerritOptions gerritOptions =
+        new GerritOptions(options.general, options.git) {
+          @Override
+          public ImmutableList<String> getChangePushOptions(boolean gerritSubmit) {
+            return ImmutableList.of("gerritSubmit=" + gerritSubmit);
+          }
+        };
+    return new GerritWriteHook(
+        options.general,
+        gerritOptions,
+        "http://example.com/foo",
+        new Author("foo", "foo@example.com"),
+        ImmutableList.of(),
+        ImmutableList.of(),
+        ChangeIdPolicy.REPLACE,
+        /* allowEmptyDiffPatchSet= */ true,
+        /* allowEmptyDiffPatchSetCheckLabels= */ ImmutableList.of(),
+        /* labelsTemplate= */ ImmutableList.of(),
+        /* endpointChecker= */ null,
+        /* notifyOption= */ null,
+        /* topicTemplate= */ null,
+        /* partialFetch= */ false,
+        gerritSubmit,
+        /* primaryBranchMigrationMode= */ false);
+  }
+
   private void fakeOneCommitInDestination() throws IOException, RepoException, ValidationException {
     Path scratchTree = Files.createTempDirectory("workdir");
     GitRepository repo = repo().withWorkTree(scratchTree);

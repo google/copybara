@@ -473,6 +473,18 @@ public class GitDestination implements Destination<GitRevision> {
           throws ValidationException;
 
       /**
+       * Returns additional {@code git push} options that the destination needs for this push.
+       *
+       * <p>These options are computed by the destination, so they are not checked against the
+       * allowed user push options. They are sent after the user supplied push options.
+       *
+       * @param pushReference the reference returned by {@link #getPushReference}
+       */
+      default ImmutableList<String> getPushOptions(String pushReference) {
+        return ImmutableList.of();
+      }
+
+      /**
        * Process the server response from the push command and compute the effects that happened
        */
       ImmutableList<DestinationEffect> afterPush(String serverResponse, MessageInfo messageInfo,
@@ -712,6 +724,7 @@ public class GitDestination implements Destination<GitRevision> {
       }
       String push =
           writeHook.getPushReference(scratchClone, getCompleteRef(remotePush), transformResult);
+      ImmutableList<String> destinationPushOptions = writeHook.getPushOptions(push);
       console.progress(String.format("Git Destination: Pushing to %s %s", repoUrl, push));
       checkCondition(!nonFastForwardPush
           || !Objects.equals(remoteFetch, remotePush), "non fast-forward push is only"
@@ -734,7 +747,8 @@ public class GitDestination implements Destination<GitRevision> {
                               : ImmutableList.of(
                                   scratchClone.createRefSpec(
                                       (nonFastForwardPush ? "+" : "") + "HEAD:" + push)))
-                      .withPushOptions(ImmutableList.copyOf(gitOptions.gitPushOptions))
+                      .withPushOptions(
+                          ImmutableList.copyOf(gitOptions.gitPushOptions), destinationPushOptions)
                       .run());
       return writeHook.afterPush(serverResponse, messageInfo, head, originChanges);
     }
