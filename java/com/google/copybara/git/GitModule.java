@@ -2256,14 +2256,16 @@ public class GitModule implements LabelsAwareModule, StarlarkValue {
             doc =
                 "**EXPERIMENTAL feature.** By default, if `allow_empty_diff = False` is set,"
                     + " Copybara skips uploading the change if the tree hasn't changed and it can"
-                    + " be merged.<br><br>This field allows to configure Check suit slugs and"
-                    + " conclusions for those check suites where an upload needs to happen despite"
-                    + " no code changes. For example this can be used to upload if tests are"
-                    + " failing. A Very common usage would be `{\"github-actions\" :   [\"none\","
-                    + " \"failure\", \"timed_out\", \"cancelled\"]}`: This would upload changes"
-                    + " when Checks are in progress, has failed, timeout or being cancelled."
-                    + " `github-actions` check suit slug name is the default name for checks run by"
-                    + " GitHub actions where the suit is not given a name."),
+                    + " be merged.<br><br>This field allows configuring check suite slugs and"
+                    + " conclusions for which an upload should still happen despite no code"
+                    + " changes. For example, this can be used to re-upload when tests have"
+                    + " failed. A common usage is `{\"github-actions\": [\"failure\","
+                    + " \"timed_out\", \"cancelled\"]}`: this uploads changes when checks have"
+                    + " failed, timed out, or been cancelled. Avoid including `\"none\"`, which"
+                    + " matches `conclusion: null` (queued or in-progress check suites) and causes"
+                    + " Copybara to force-push over in-flight CI runs (cancelling them when the"
+                    + " workflow enables `cancel-in-progress: true`). `github-actions` is the"
+                    + " default check suite slug for checks run by GitHub Actions."),
         @Param(
             name = "title",
             allowedTypes = {
