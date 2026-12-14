@@ -828,6 +828,43 @@ public class GitHubPrDestinationTest {
 
   @Test
   public void emptyChangeUploadBecauseCheckSuiteIsFailing() throws Exception {
+    // Two check-suites named the same (the default). One is not finished and one is in failure.
+    // copy.bara.sky is configured to only upload if it sees any failure, so it should upload.
+    EmptyDiffCheckSuiteFixture fixture =
+        setUpEmptyDiffCheckSuiteFixture(
+            "['failure']",
+            """
+            [
+              {"id": 102030, "conclusion": "failure", "app": {"slug": "github-actions"}},
+              {"id": 102031, "conclusion": null, "app": {"slug": "github-actions"}}
+            ]
+            """);
+
+    ImmutableList<DestinationEffect> results = writeEmptyDiffChange(fixture);
+
+    assertThat(results).hasSize(2);
+  }
+
+  @Test
+  public void emptyChangeUploadBecauseCheckSuiteTimedOut() throws Exception {
+    EmptyDiffCheckSuiteFixture fixture =
+        setUpEmptyDiffCheckSuiteFixture(
+            "['failure', 'timed_out', 'cancelled']",
+            """
+            [
+              {"id": 102030, "conclusion": "timed_out", "app": {"slug": "github-actions"}}
+            ]
+            """);
+
+    ImmutableList<DestinationEffect> results = writeEmptyDiffChange(fixture);
+
+    assertThat(results).hasSize(2);
+  }
+
+  private record EmptyDiffCheckSuiteFixture(Writer<GitRevision> writer, String baseline) {}
+
+  private EmptyDiffCheckSuiteFixture setUpEmptyDiffCheckSuiteFixture(
+      String allowedConclusionsStarlark, String checkSuitesJson) throws Exception {
     gitUtil = new GitTestUtil(options);
     gitUtil.mockRemoteGitRepos();
     options.gitDestination = new GitDestinationOptions(options.general, options.git);
@@ -835,19 +872,30 @@ public class GitHubPrDestinationTest {
     options.gitDestination.committerName = "Bara Kopi";
     skylark = new SkylarkTestExecutor(options);
     options.githubDestination.destinationPrBranch = "test_feature";
-    GitHubPrDestination d = skylark.eval("r", "r = git.github_pr_destination("
-        + "    url = 'https://github.com/foo', \n"
-        + "    title = 'Title ${aaa}',\n"
-        + "    body = 'Body ${aaa}',\n"
-        + "    allow_empty_diff = False,\n"
-        + "    destination_ref = 'main',\n"
-        + "    pr_branch = 'test_${CONTEXT_REFERENCE}',\n"
-        + "    allow_empty_diff_check_suites_to_conclusion = "
-        + "       {\"github-actions\" : ['failure']},\n"
-        + "    primary_branch_migration = " +  primaryBranchMigration + ",\n"
-        + ")");
+    GitHubPrDestination d =
+        skylark.eval(
+            "r",
+            """
+            r = git.github_pr_destination(
+                url = 'https://github.com/foo',
+                title = 'Title ${aaa}',
+                body = 'Body ${aaa}',
+                allow_empty_diff = False,
+                destination_ref = 'main',
+                pr_branch = 'test_${CONTEXT_REFERENCE}',
+                allow_empty_diff_check_suites_to_conclusion = {
+                    'github-actions': %s,
+                },
+                primary_branch_migration = %s,
+            )
+            """
+                .formatted(allowedConclusionsStarlark, primaryBranchMigration));
     WriterContext writerContext =
-        new WriterContext("piper_to_github", "TEST", false, new DummyRevision("feature", "feature"),
+        new WriterContext(
+            "default",
+            "TEST",
+            false,
+            new DummyRevision("feature", "feature"),
             Glob.ALL_FILES.roots());
     Writer<GitRevision> writer = d.newWriter(writerContext);
     GitRepository remote = gitUtil.mockRemoteRepo("github.com/foo");
@@ -864,55 +912,73 @@ public class GitHubPrDestinationTest {
         ImmutableMap.<String, String>builder().put("foo.txt", "test").buildOrThrow());
     String changeHead = remote.resolveReference("HEAD").getHash();
 
-    gitUtil.mockApi("GET", getPullRequestsUrl("test_feature"), mockResponse("[{"
-        + "  \"id\": 1,\n"
-        + "  \"number\": 12345,\n"
-        + "  \"state\": \"open\",\n"
-        + "  \"title\": \"test summary\",\n"
-        + "  \"body\": \"test summary\","
-        + "  \"head\": {\"sha\": \"" + changeHead + "\", \"ref\": \"test_feature\"},"
-        + "  \"base\": {\"sha\": \"" + baseline + "\", \"ref\": \"master\"}"
-        + "}]"));
-    gitUtil.mockApi("GET",
-        "https://api.github.com/repos/foo/pulls/12345", mockResponse("{"
-            + "  \"id\": 1,\n"
-            + "  \"number\": 12345,\n"
-            + "  \"state\": \"closed\",\n"
-            + "  \"title\": \"test summary\",\n"
-            + "  \"mergeable\": true,\n"
-            + "  \"body\": \"test summary\","
-            + "  \"head\": {\"sha\": \"" + changeHead + "\"},"
-            + "  \"base\": {\"sha\": \"" + baseline + "\"}"
-            + "}"));
-
-    gitUtil.mockApi(eq("GET"),
+    gitUtil.mockApi(
+        "GET",
+        getPullRequestsUrl("test_feature"),
+        mockResponse(
+            """
+            [{
+              "id": 1,
+              "number": 12345,
+              "state": "open",
+              "title": "test summary",
+              "body": "test summary",
+              "head": {"sha": "%s", "ref": "test_feature"},
+              "base": {"sha": "%s", "ref": "master"}
+            }]
+            """
+                .formatted(changeHead, baseline)));
+    gitUtil.mockApi(
+        "GET",
+        "https://api.github.com/repos/foo/pulls/12345",
+        mockResponse(
+            """
+            {
+              "id": 1,
+              "number": 12345,
+              "state": "closed",
+              "title": "test summary",
+              "mergeable": true,
+              "body": "test summary",
+              "head": {"sha": "%s"},
+              "base": {"sha": "%s"}
+            }
+            """
+                .formatted(changeHead, baseline)));
+    gitUtil.mockApi(
+        eq("GET"),
         matches("https://api.github.com/repos/foo/commits/.*/check-suites\\?per_page=100"),
-        // Two check-suits named the same (the default). One is not finished and one is in failure.
-        // copy.bara.sky is configured to only upload if it sees any failure, so it should upload.
-        mockResponse("{\n"
-            + "  \"id\": 1,\n"
-            + "  \"check_suites\": [ "
-            + "    { \"id\": 102030, \"conclusion\": \"failure\", \"app\": "
-            + "      { \"slug\": \"github-actions\"}},"
-            + "    { \"id\": 102031, \"conclusion\": null,  \"app\":"
-            + "      { \"slug\": \"github-actions\"}}"
-            + "  ]\n"
-            + "}"));
+        mockResponse(
+            """
+            {
+              "id": 1,
+              "check_suites": %s
+            }
+            """
+                .formatted(checkSuitesJson)));
+    return new EmptyDiffCheckSuiteFixture(writer, baseline);
+  }
 
+  private ImmutableList<DestinationEffect> writeEmptyDiffChange(EmptyDiffCheckSuiteFixture fixture)
+      throws Exception {
     writeFile(this.workdir, "foo.txt", "test");
-    ImmutableList<DestinationEffect> results = writer.write(
-        TransformResults.of(this.workdir, new DummyRevision("one")).withBaseline(baseline)
-            .withChanges(new Changes(
-                ImmutableList.of(
-                    toChange(new DummyRevision("feature"),
-                        new Author("Foo Bar", "foo@bar.com"))),
-                ImmutableList.of()))
-            .withLabelFinder(
-                Functions.forMap(ImmutableMap.of("aaa", ImmutableList.of("first a", "second a")))),
-        Glob.ALL_FILES,
-        console);
-
-    assertThat(results.size()).isEqualTo(2);
+    return fixture
+        .writer()
+        .write(
+            TransformResults.of(this.workdir, new DummyRevision("one"))
+                .withBaseline(fixture.baseline())
+                .withChanges(
+                    new Changes(
+                        ImmutableList.of(
+                            toChange(
+                                new DummyRevision("feature"),
+                                new Author("Foo Bar", "foo@bar.com"))),
+                        ImmutableList.of()))
+                .withLabelFinder(
+                    Functions.forMap(
+                        ImmutableMap.of("aaa", ImmutableList.of("first a", "second a")))),
+            Glob.ALL_FILES,
+            console);
   }
 
   private void checkEmptyChangeButNonMergeable(boolean mergeable, String mergeableStatusField)

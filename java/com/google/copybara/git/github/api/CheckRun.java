@@ -16,6 +16,7 @@
 
 package com.google.copybara.git.github.api;
 
+import com.google.api.client.util.Data;
 import com.google.api.client.util.Key;
 import com.google.api.client.util.NullValue;
 import com.google.api.client.util.Value;
@@ -60,7 +61,7 @@ public class CheckRun implements StarlarkValue {
 
   @Key private GitHubApp app;
 
-  @Key private Output output;
+  @Key @Nullable private Output output;
 
   @Key("pull_requests") private List<PullRequest> pullRequests;
 
@@ -114,7 +115,7 @@ public class CheckRun implements StarlarkValue {
   )
   @Nullable
   public String getConclusion() {
-    return conclusion == null ? null : conclusion.toString().toLowerCase();
+    return conclusion == null ? null : conclusion.getApiVal();
   }
 
   @StarlarkMethod(name = "sha", doc = "The SHA the check run is based on", structField = true)
@@ -143,10 +144,14 @@ public class CheckRun implements StarlarkValue {
   @StarlarkMethod(
       name = "output",
       doc = "The description of a GitHub App's run, including title, summary, text.",
-      structField = true
+      structField = true,
+      allowReturnNones = true
   )
+  @Nullable
   public Output getOutput() {
-    return output;
+    // Explicit null values in JSON data are not automatically converted to Java null; see
+    // https://googleapis.github.io/google-http-java-client/json.html#json-null
+    return Data.isNull(output) ? null : output;
   }
 
 
@@ -239,13 +244,13 @@ public class CheckRun implements StarlarkValue {
         && Objects.equals(sha, other.sha)
         && Objects.equals(name, other.name)
         && Objects.equals(app, other.app)
-        && Objects.equals(output, other.output)
+        && Objects.equals(getOutput(), other.getOutput())
         && Objects.equals(pullRequests, other.pullRequests);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(detailUrl, status, conclusion, sha, name, app, output, pullRequests);
+    return Objects.hash(detailUrl, status, conclusion, sha, name, app, getOutput(), pullRequests);
   }
 
   /** PR submessage in check_run. */

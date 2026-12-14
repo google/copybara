@@ -30,6 +30,7 @@ import net.starlark.java.eval.StarlarkValue;
 public class Output implements StarlarkValue {
 
   @Key
+  @Nullable
   private String title;
 
   @Key
@@ -40,7 +41,12 @@ public class Output implements StarlarkValue {
   @Nullable
   private String text;
 
-  @StarlarkMethod(name = "title", doc = "The title of the check run.", structField = true)
+  @StarlarkMethod(
+      name = "title",
+      doc = "The title of the check run.",
+      structField = true,
+      allowReturnNones = true)
+  @Nullable
   public String getTitle() {
     return title;
   }

@@ -77,7 +77,7 @@ public class CheckSuite implements StarlarkValue {
   )
   @Nullable
   public String getConclusion() {
-    return conclusion == null ? null : conclusion.toString().toLowerCase();
+    return conclusion == null ? null : conclusion.getApiVal();
   }
 
   @StarlarkMethod(name = "sha", doc = "The SHA the check run is based on", structField = true)

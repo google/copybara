@@ -651,6 +651,29 @@ public abstract class AbstractGitHubApiTest {
   }
 
   @Test
+  public void getCheckRuns_returnsConclusionApiValues() throws Exception {
+    String json =
+        """
+        {
+          "total_count": 3,
+          "check_runs": [
+            {"id": 1, "status": "completed", "conclusion": "timed_out"},
+            {"id": 2, "status": "completed", "conclusion": "action_required"},
+            {"id": 3, "status": "completed", "conclusion": "startup_failure"}
+          ]
+        }
+        """;
+    trainMockGet(
+        "/repos/example/project/commits/12345/check-runs?per_page=100", json.getBytes(UTF_8));
+
+    ImmutableList<CheckRun> checkRuns = api.getCheckRuns("example/project", "12345");
+
+    assertThat(checkRuns.stream().map(CheckRun::getConclusion))
+        .containsExactly("timed_out", "action_required", "startup_failure")
+        .inOrder();
+  }
+
+  @Test
   public void test_getCheckRunsWithCheckName_success() throws Exception {
     trainMockGet(
         "/repos/example/project/commits/12345/check-runs?per_page=100&check_name=mighty_readme",
@@ -758,6 +781,29 @@ public abstract class AbstractGitHubApiTest {
 
     assertThat(checkSuites).hasSize(1);
     assertThat(checkSuites.get(0).getApp().getId()).isEqualTo(StarlarkInt.of(3000000000L));
+  }
+
+  @Test
+  public void getCheckSuites_returnsConclusionApiValues() throws Exception {
+    String json =
+        """
+        {
+          "total_count": 3,
+          "check_suites": [
+            {"id": 1, "status": "completed", "conclusion": "timed_out"},
+            {"id": 2, "status": "completed", "conclusion": "action_required"},
+            {"id": 3, "status": "completed", "conclusion": "startup_failure"}
+          ]
+        }
+        """;
+    trainMockGet(
+        "/repos/example/project/commits/12345/check-suites?per_page=100", json.getBytes(UTF_8));
+
+    ImmutableList<CheckSuite> checkSuites = api.getCheckSuites("example/project", "12345");
+
+    assertThat(checkSuites.stream().map(CheckSuite::getConclusion))
+        .containsExactly("timed_out", "action_required", "startup_failure")
+        .inOrder();
   }
 
   @Test

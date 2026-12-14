@@ -439,6 +439,35 @@ public class GitHubEndpointTest {
   }
 
   @Test
+  public void getCheckRuns_nullableOutputAndTitle() throws Exception {
+    gitUtil.mockApi(
+        eq("GET"),
+        contains("commits/e597746de9c1704e648ddc3ffa0d2096b146d613/check-runs"),
+        mockResponse(
+            """
+            {
+              "total_count": 4,
+              "check_runs": [
+                {"id": 1, "status": "completed"},
+                {"id": 2, "status": "completed", "output": null},
+                {"id": 3, "status": "completed", "output": {}},
+                {"id": 4, "status": "completed", "output": {"title": null}}
+              ]
+            }\
+            """));
+    runFeedback(
+        ImmutableList.<String>builder()
+            .add(
+                "res = ctx.destination.get_check_runs("
+                    + "sha='e597746de9c1704e648ddc3ffa0d2096b146d613')")
+            .addAll(checkFieldStarLark("res[0]", "output", "None"))
+            .addAll(checkFieldStarLark("res[1]", "output", "None"))
+            .addAll(checkFieldStarLark("res[2]", "output.title", "None"))
+            .addAll(checkFieldStarLark("res[3]", "output.title", "''"))
+            .build());
+  }
+
+  @Test
   public void testGetCombinedStatus_notFound() throws Exception {
     gitUtil.mockApi(
         eq("GET"),
