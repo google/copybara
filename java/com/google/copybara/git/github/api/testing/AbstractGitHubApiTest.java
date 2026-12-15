@@ -56,6 +56,7 @@ import com.google.copybara.git.github.api.IssuesAndPullRequestsSearchResults;
 import com.google.copybara.git.github.api.IssuesAndPullRequestsSearchResults.IssuesAndPullRequestsSearchResult;
 import com.google.copybara.git.github.api.Label;
 import com.google.copybara.git.github.api.Organization;
+import com.google.copybara.git.github.api.Output;
 import com.google.copybara.git.github.api.PullRequest;
 import com.google.copybara.git.github.api.PullRequestComment;
 import com.google.copybara.git.github.api.Ref;
@@ -737,6 +738,65 @@ public abstract class AbstractGitHubApiTest {
     ImmutableList<CheckRun> checkRuns = api.getCheckRuns("example/project", "12345");
     assertThat(checkRuns).hasSize(3);
   }
+
+  @Test
+  public void getCheckRuns_outputJsonNullsNormalizedInGettersToStringAndEquals() throws Exception {
+    String json =
+        """
+        {
+          "total_count": 4,
+          "check_runs": [
+            {"id": 1, "status": "completed", "output": {}},
+            {
+              "id": 1,
+              "status": "completed",
+              "output": {"title": null, "summary": null, "text": null}
+            },
+            {
+              "id": 1,
+              "status": "completed",
+              "output": {"title": "", "summary": "", "text": ""}
+            },
+            {
+              "id": 1,
+              "status": "completed",
+              "output": {"title": "Build", "summary": "Summary", "text": "Details"}
+            }
+          ]
+        }
+        """;
+    trainMockGet(
+        "/repos/example/project/commits/12345/check-runs?per_page=100", json.getBytes(UTF_8));
+
+    ImmutableList<CheckRun> checkRuns = api.getCheckRuns("example/project", "12345");
+
+    Output omitted = checkRuns.get(0).getOutput();
+    Output jsonNulls = checkRuns.get(1).getOutput();
+    Output emptyStrings = checkRuns.get(2).getOutput();
+    Output populated = checkRuns.get(3).getOutput();
+
+    assertThat(jsonNulls.getTitle()).isNull();
+    assertThat(jsonNulls.getSummary()).isNull();
+    assertThat(jsonNulls.getText()).isNull();
+    assertThat(emptyStrings.getTitle()).isEmpty();
+    assertThat(emptyStrings.getSummary()).isEmpty();
+    assertThat(emptyStrings.getText()).isEmpty();
+    assertThat(populated.getTitle()).isEqualTo("Build");
+    assertThat(populated.getSummary()).isEqualTo("Summary");
+    assertThat(populated.getText()).isEqualTo("Details");
+
+    assertThat(jsonNulls.toString()).isEqualTo("Output{title=null, summary=null, text=null}");
+    assertThat(jsonNulls.toString()).isEqualTo(omitted.toString());
+    assertThat(emptyStrings.toString()).isEqualTo("Output{title=, summary=, text=}");
+
+    assertThat(jsonNulls).isEqualTo(omitted);
+    assertThat(jsonNulls.hashCode()).isEqualTo(omitted.hashCode());
+    assertThat(checkRuns.get(1)).isEqualTo(checkRuns.get(0));
+    assertThat(checkRuns.get(1).hashCode()).isEqualTo(checkRuns.get(0).hashCode());
+    assertThat(jsonNulls).isNotEqualTo(emptyStrings);
+    assertThat(emptyStrings).isNotEqualTo(populated);
+  }
+
   @Test
   public void test_getCheckSuites_success() throws Exception {
     trainMockGet(

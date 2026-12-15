@@ -16,8 +16,10 @@
 
 package com.google.copybara.git.github.api;
 
+import com.google.api.client.util.Data;
 import com.google.api.client.util.Key;
 import com.google.common.base.MoreObjects;
+import java.util.Objects;
 import javax.annotation.Nullable;
 import net.starlark.java.annot.StarlarkBuiltin;
 import net.starlark.java.annot.StarlarkMethod;
@@ -43,40 +45,65 @@ public class Output implements StarlarkValue {
 
   @StarlarkMethod(
       name = "title",
-      doc = "The title of the check run.",
+      doc = "The title of the check run, or None if not set.",
       structField = true,
       allowReturnNones = true)
   @Nullable
   public String getTitle() {
-    return title;
+    return normalizeJsonNull(title);
   }
 
   @StarlarkMethod(
       name = "summary",
-      doc = "The summary of the check run.",
+      doc = "The summary of the check run, or None if not set.",
       structField = true,
       allowReturnNones = true)
   @Nullable
   public String getSummary() {
-    return summary;
+    return normalizeJsonNull(summary);
   }
 
   @StarlarkMethod(
       name = "text",
-      doc = "The details of the check run.",
+      doc = "The details of the check run, or None if not set.",
       structField = true,
       allowReturnNones = true)
   @Nullable
   public String getText() {
-    return text;
+    return normalizeJsonNull(text);
   }
 
   @Override
   public String toString() {
     return MoreObjects.toStringHelper(this)
-        .add("title", title)
-        .add("summary", summary)
-        .add("text", text)
+        .add("title", getTitle())
+        .add("summary", getSummary())
+        .add("text", getText())
         .toString();
+  }
+
+  @Override
+  public boolean equals(@Nullable Object o) {
+    if (this == o) {
+      return true;
+    }
+    if (!(o instanceof Output other)) {
+      return false;
+    }
+    return Objects.equals(getTitle(), other.getTitle())
+        && Objects.equals(getSummary(), other.getSummary())
+        && Objects.equals(getText(), other.getText());
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(getTitle(), getSummary(), getText());
+  }
+
+  @Nullable
+  private static String normalizeJsonNull(@Nullable String value) {
+    // Explicit null values in JSON data are not automatically converted to Java null; see
+    // https://googleapis.github.io/google-http-java-client/json.html#json-null
+    return Data.isNull(value) ? null : value;
   }
 }

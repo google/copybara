@@ -6975,9 +6975,9 @@ Descriptive details about the run.
 
 Name | Description
 ---- | -----------
-summary | <code><a href="#string">string</a></code><br><p>The summary of the check run.</p>
-text | <code><a href="#string">string</a></code><br><p>The details of the check run.</p>
-title | <code><a href="#string">string</a></code><br><p>The title of the check run.</p>
+summary | <code><a href="#string">string</a></code><br><p>The summary of the check run, or None if not set.</p>
+text | <code><a href="#string">string</a></code><br><p>The details of the check run, or None if not set.</p>
+title | <code><a href="#string">string</a></code><br><p>The title of the check run, or None if not set.</p>
 
 
 

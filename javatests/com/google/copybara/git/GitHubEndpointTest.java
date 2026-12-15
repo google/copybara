@@ -439,31 +439,48 @@ public class GitHubEndpointTest {
   }
 
   @Test
-  public void getCheckRuns_nullableOutputAndTitle() throws Exception {
+  public void getCheckRuns_nullOutputFields_returnsNoneAndPreservesEmptyStrings() throws Exception {
     gitUtil.mockApi(
         eq("GET"),
         contains("commits/e597746de9c1704e648ddc3ffa0d2096b146d613/check-runs"),
         mockResponse(
             """
             {
-              "total_count": 4,
+              "total_count": 5,
               "check_runs": [
                 {"id": 1, "status": "completed"},
                 {"id": 2, "status": "completed", "output": null},
                 {"id": 3, "status": "completed", "output": {}},
-                {"id": 4, "status": "completed", "output": {"title": null}}
+                {
+                  "id": 4,
+                  "status": "completed",
+                  "output": {"title": null, "summary": null, "text": null}
+                },
+                {
+                  "id": 5,
+                  "status": "completed",
+                  "output": {"title": "", "summary": "", "text": ""}
+                }
               ]
             }\
             """));
     runFeedback(
         ImmutableList.<String>builder()
             .add(
-                "res = ctx.destination.get_check_runs("
+                "missing_output, null_output, omitted_fields, null_fields, empty_fields ="
+                    + " ctx.destination.get_check_runs("
                     + "sha='e597746de9c1704e648ddc3ffa0d2096b146d613')")
-            .addAll(checkFieldStarLark("res[0]", "output", "None"))
-            .addAll(checkFieldStarLark("res[1]", "output", "None"))
-            .addAll(checkFieldStarLark("res[2]", "output.title", "None"))
-            .addAll(checkFieldStarLark("res[3]", "output.title", "''"))
+            .addAll(checkFieldStarLark("missing_output", "output", "None"))
+            .addAll(checkFieldStarLark("null_output", "output", "None"))
+            .addAll(checkFieldStarLark("omitted_fields", "output.title", "None"))
+            .addAll(checkFieldStarLark("omitted_fields", "output.summary", "None"))
+            .addAll(checkFieldStarLark("omitted_fields", "output.text", "None"))
+            .addAll(checkFieldStarLark("null_fields", "output.title", "None"))
+            .addAll(checkFieldStarLark("null_fields", "output.summary", "None"))
+            .addAll(checkFieldStarLark("null_fields", "output.text", "None"))
+            .addAll(checkFieldStarLark("empty_fields", "output.title", "''"))
+            .addAll(checkFieldStarLark("empty_fields", "output.summary", "''"))
+            .addAll(checkFieldStarLark("empty_fields", "output.text", "''"))
             .build());
   }
 
@@ -908,7 +925,8 @@ public class GitHubEndpointTest {
     return ImmutableList.of(
         String.format("if %s.%s != %s:", var, field, value),
         String.format(
-            "  fail('unexpected value for '+%1$s+'.'+%2$s+' (expected '+%3$s+'): ' + %4$s.%5$s)",
+            "  fail('unexpected value for '+%1$s+'.'+%2$s+' (expected '+%3$s+'): '"
+                + " + repr(%4$s.%5$s))",
             Starlark.repr(var, StarlarkSemantics.DEFAULT), // string literal
             Starlark.repr(field, StarlarkSemantics.DEFAULT), // string literal
             Starlark.repr(value, StarlarkSemantics.DEFAULT), // string literal
