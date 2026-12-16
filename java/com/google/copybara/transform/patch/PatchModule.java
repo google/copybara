@@ -17,12 +17,14 @@
 package com.google.copybara.transform.patch;
 
 import static com.google.common.base.Preconditions.checkNotNull;
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.copybara.exception.ValidationException.checkCondition;
 
 import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
 import com.google.copybara.GeneralOptions;
+import com.google.copybara.Transformation;
 import com.google.copybara.config.ConfigFile;
 import com.google.copybara.config.LabelsAwareModule;
 import com.google.copybara.config.SkylarkUtil;
@@ -45,6 +47,7 @@ import net.starlark.java.eval.NoneType;
 import net.starlark.java.eval.Sequence;
 import net.starlark.java.eval.Starlark;
 import net.starlark.java.eval.StarlarkInt;
+import net.starlark.java.eval.StarlarkList;
 import net.starlark.java.eval.StarlarkThread;
 import net.starlark.java.eval.StarlarkValue;
 
@@ -195,14 +198,108 @@ public class PatchModule implements LabelsAwareModule, StarlarkValue {
     if (series != null && !series.trim().isEmpty()) {
       parseSeries(series, patchFiles, validationLevel);
     }
-    return new PatchTransformation(
+    return newPatchTransformation(
         patchFiles.build(),
         ImmutableList.copyOf(SkylarkUtil.convertStringList(excludedPaths, "excludedPaths")),
-        patchingOptions,
-        /* reverse= */ false,
         strip,
         directory,
-        thread.getCallerLocation());
+        thread);
+  }
+
+  @SuppressWarnings("unused")
+  @StarlarkMethod(
+      name = "resolve_series",
+      doc =
+          """
+          Resolves a patch series file into a list of single-patch `patch.apply` transformations, \
+          in series order. Blank lines and `#` comments are ignored.\
+          """,
+      parameters = {
+        @Param(
+            name = "series",
+            named = true,
+            allowedTypes = {@ParamType(type = String.class)},
+            doc =
+                """
+                A file which contains a list of patches to apply. The series file is interpreted \
+                relative to the current config file, or the root of the config directory if it \
+                starts with `//`. The patch files to apply are interpreted relative to this file \
+                and must be written one per line.\
+                """),
+        @Param(
+            name = "excluded_patch_paths",
+            allowedTypes = {@ParamType(type = Sequence.class, generic1 = String.class)},
+            named = true,
+            positional = false,
+            defaultValue = "[]",
+            doc =
+                """
+                The list of paths to exclude from each of the patches. Each of the paths will be \
+                excluded from all the patches. Note that these are not workdir paths, but \
+                paths relative to the patch itself. If not empty, the patch will be \
+                applied using 'git apply' instead of GNU Patch.\
+                """),
+        @Param(
+            name = "strip",
+            named = true,
+            positional = false,
+            defaultValue = "1",
+            doc =
+                """
+                Number of segments to strip. (This sets the `-pX` flag, for example `-p0`, `-p1`, \
+                etc.) By default it uses `-p1`.\
+                """),
+        @Param(
+            name = "directory",
+            named = true,
+            positional = false,
+            defaultValue = "''",
+            doc =
+                """
+                Path relative to the working directory from which to apply patches. This supports \
+                patches that specify relative paths in their file diffs but use a different \
+                relative path base than the working directory. (This sets the `-d` flag, \
+                for example `-d sub/dir/`). By default, it uses the current directory.\
+                """),
+        @Param(
+            name = "validation_level",
+            named = true,
+            positional = false,
+            defaultValue = "\"OPTIONAL_SERIES\"",
+            doc =
+                """
+                The validation level to use for patch files and series:
+                'FULL': series file must exist in the filesystem, be not empty, and all patch \
+                files mentioned within must also exist.
+                'OPTIONAL_SERIES': not an error if series does not exist or is empty. If series \
+                exists, patch files mentioned within must still exist.
+                'NONE': no validation, series or patches within might not exist or be empty.\
+                """),
+      },
+      useStarlarkThread = true)
+  @UsesFlags(PatchingOptions.class)
+  public Sequence<Transformation> resolveSeries(
+      String series,
+      Sequence<?> excludedPaths,
+      StarlarkInt stripI,
+      String directory,
+      String validationLevelString,
+      StarlarkThread thread)
+      throws EvalException, ValidationException {
+    checkCondition(!series.trim().isEmpty(), "Series parameter is required and cannot be empty.");
+    ValidationLevel validationLevel = getValidationLevel(validationLevelString);
+    int strip = stripI.toInt("strip");
+    ImmutableList<String> excludedPathList =
+        ImmutableList.copyOf(SkylarkUtil.convertStringList(excludedPaths, "excludedPaths"));
+    ImmutableList.Builder<ConfigFile> patchFiles = ImmutableList.builder();
+    parseSeries(series, patchFiles, validationLevel);
+    return StarlarkList.immutableCopyOf(
+        patchFiles.build().stream()
+            .map(
+                patchFile ->
+                    newPatchTransformation(
+                        ImmutableList.of(patchFile), excludedPathList, strip, directory, thread))
+            .collect(toImmutableList()));
   }
 
   @SuppressWarnings("unused")
@@ -467,5 +564,21 @@ public class PatchModule implements LabelsAwareModule, StarlarkValue {
           String.format("Patch series %s cannot be empty for full validation.", series));
     }
     return Optional.ofNullable(seriesFile);
+  }
+
+  private PatchTransformation newPatchTransformation(
+      ImmutableList<ConfigFile> patchFiles,
+      ImmutableList<String> excludedPathList,
+      int strip,
+      String directory,
+      StarlarkThread thread) {
+    return new PatchTransformation(
+        patchFiles,
+        excludedPathList,
+        patchingOptions,
+        /* reverse= */ false,
+        strip,
+        directory,
+        thread.getCallerLocation());
   }
 }

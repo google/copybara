@@ -21,6 +21,7 @@ all_tests(
     tags = ["local"],
     tests = glob(["**/*Test.java"]),
     deps = [
+        "//java/com/google/copybara:base",
         "//java/com/google/copybara:general_options",
         "//java/com/google/copybara/config:base",
         "//java/com/google/copybara/exception",

@@ -22,6 +22,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.copybara.Transformation;
 import com.google.copybara.config.ConfigFile;
 import com.google.copybara.config.MapConfigFile;
 import com.google.copybara.git.GitRepository;
@@ -34,6 +35,7 @@ import com.google.copybara.util.console.testing.TestingConsole;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import net.starlark.java.eval.Sequence;
 import net.starlark.java.syntax.Location;
 import org.junit.Before;
 import org.junit.Test;
@@ -468,5 +470,180 @@ public class PatchTransformationTest {
             Location.BUILTIN);
 
     assertThat(transform.describe()).isEqualTo("Patch.apply: diff.patch, diff.patch");
+  }
+
+  @Test
+  public void resolveSeries_skipsCommentsAndBlankLines_returnsOnePatchPerEntryInOrder()
+      throws Exception {
+    addTwoPatchSeries();
+
+    Sequence<Transformation> resolved = evalResolveSeries();
+
+    assertThat(resolved).hasSize(2);
+    assertThat(resolved.get(0).describe()).isEqualTo("Patch.apply: 01_first.patch");
+    assertThat(resolved.get(1).describe()).isEqualTo("Patch.apply: 02_second.patch");
+  }
+
+  @Test
+  public void resolveSeries_firstElement_appliesOnlyFirstPatch() throws Exception {
+    addTwoPatchSeries();
+    Files.writeString(checkoutDir.resolve("test.txt"), "foo\n", UTF_8);
+    Sequence<Transformation> resolved = evalResolveSeries();
+
+    resolved.get(0).transform(TransformWorks.of(checkoutDir, "testmsg", console));
+
+    assertThatPath(checkoutDir).containsFile("test.txt", "bar\n").containsNoMoreFiles();
+  }
+
+  @Test
+  public void resolveSeries_allElements_matchPatchApplyWithSeries() throws Exception {
+    addTwoPatchSeries();
+    Files.writeString(checkoutDir.resolve("test.txt"), "foo\n", UTF_8);
+    Path expectedDir = Files.createTempDirectory("expected_workdir");
+    Files.writeString(expectedDir.resolve("test.txt"), "foo\n", UTF_8);
+    Sequence<Transformation> resolved = evalResolveSeries();
+    PatchTransformation combined =
+        skylark.eval(
+            "r",
+            """
+            r = patch.apply(
+              series = 'series',
+              excluded_patch_paths = ['excluded/*'],
+            )
+            """);
+
+    for (Transformation transformation : resolved) {
+      transformation.transform(TransformWorks.of(checkoutDir, "testmsg", console));
+    }
+    combined.transform(TransformWorks.of(expectedDir, "testmsg", console));
+
+    assertThatPath(checkoutDir).containsFile("test.txt", "baz\n").containsNoMoreFiles();
+    assertThatPath(expectedDir).containsFile("test.txt", "baz\n").containsNoMoreFiles();
+  }
+
+  @Test
+  public void resolveSeries_rootRelativeSeriesWithStripAndDirectory_appliesPatch()
+      throws Exception {
+    patchingOptions.skipVersionCheck = true;
+    Path subdir = Files.createDirectories(checkoutDir.resolve("sub/dir"));
+    Files.writeString(subdir.resolve("test.txt"), "foo\n", UTF_8);
+    skylark.addConfigFile(
+        "other/patches/01.patch",
+        """
+        diff --git dir/test.txt dir/test.txt
+        index 257cc56..5716ca5 100644
+        --- dir/test.txt
+        +++ dir/test.txt
+        @@ -1 +1 @@
+        -foo
+        +bar
+        """);
+    skylark.addConfigFile("other/patches/series", "01.patch\n");
+    Sequence<Transformation> resolved =
+        skylark.evalWithConfigFilePath(
+            "r",
+            """
+            r = patch.resolve_series(
+              series = '//other/patches/series',
+              strip = 0,
+              directory = 'sub/',
+            )
+            """,
+            "sub/dir/copy.bara.sky");
+
+    resolved.get(0).transform(TransformWorks.of(checkoutDir, "testmsg", console));
+
+    assertThatPath(checkoutDir).containsFile("sub/dir/test.txt", "bar\n").containsNoMoreFiles();
+  }
+
+  @Test
+  public void resolveSeries_missingPatch_throwsConfigError() throws Exception {
+    skylark.addConfigFile("patches/series", "missing.patch\n");
+
+    skylark.evalFails(
+        "patch.resolve_series(series = 'patches/series')",
+        "Error reading patch series file: patches/series.*Cannot resolve 'patches/missing\\.patch'");
+  }
+
+  @Test
+  public void resolveSeries_missingSeries_returnsEmptyList() throws Exception {
+    Sequence<Transformation> resolved =
+        skylark.eval("r", "r = patch.resolve_series(series = 'missing_series')");
+
+    assertThat(resolved).isEmpty();
+    console.assertThat().onceInLog(MessageType.VERBOSE, "Cannot load missing_series.*");
+  }
+
+  @Test
+  public void resolveSeries_commentsOnlySeries_returnsEmptyList() throws Exception {
+    skylark.addConfigFile("series", "# comment only\n\n");
+
+    Sequence<Transformation> resolved =
+        skylark.eval("r", "r = patch.resolve_series(series = 'series')");
+
+    assertThat(resolved).isEmpty();
+  }
+
+  @Test
+  public void resolveSeries_fullValidationWithCommentsOnlySeries_throws() throws Exception {
+    skylark.addConfigFile("series", "# comment only\n\n");
+
+    skylark.evalFails(
+        "patch.resolve_series(series = 'series', validation_level = 'FULL')",
+        ".*series cannot be empty.*");
+  }
+
+  @Test
+  public void resolveSeries_fullValidationWithMissingSeries_throws() throws Exception {
+    skylark.evalFails(
+        "patch.resolve_series(series = 'missing_series', validation_level = 'FULL')",
+        "Cannot resolve.*");
+  }
+
+  @Test
+  public void resolveSeries_blankSeries_throws() throws Exception {
+    skylark.evalFails(
+        "patch.resolve_series(series = '   ')",
+        "Series parameter is required and cannot be empty\\.");
+  }
+
+  /**
+   * Adds a series with comments and blank lines that lists two patches: {@code 01_first.patch}
+   * changes test.txt from "foo" to "bar", and {@code 02_second.patch} from "bar" to "baz".
+   */
+  private void addTwoPatchSeries() throws Exception {
+    skylark.addConfigFile("01_first.patch", patchFile.readContent());
+    skylark.addConfigFile(
+        "02_second.patch",
+        """
+        diff --git a/test.txt b/test.txt
+        index 5716ca5..7601807 100644
+        --- a/test.txt
+        +++ b/test.txt
+        @@ -1 +1 @@
+        -bar
+        +baz
+        """);
+    skylark.addConfigFile(
+        "series",
+        """
+        # Leading comment
+
+          \s
+        01_first.patch
+        # Mid-series comment
+        02_second.patch # trailing comment
+        """);
+  }
+
+  private Sequence<Transformation> evalResolveSeries() throws Exception {
+    return skylark.eval(
+        "r",
+        """
+        r = patch.resolve_series(
+          series = 'series',
+          excluded_patch_paths = ['excluded/*'],
+        )
+        """);
   }
 }
