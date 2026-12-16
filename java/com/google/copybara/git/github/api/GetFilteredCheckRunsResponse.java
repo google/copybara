@@ -21,6 +21,7 @@ import com.google.api.client.util.Key;
 import com.google.common.collect.ImmutableList;
 import java.util.List;
 import java.util.Map;
+import javax.annotation.Nullable;
 
 /** POJO representing the response from GitHubGraphQLApi getCheckRuns query. */
 public class GetFilteredCheckRunsResponse {
@@ -119,21 +120,35 @@ public class GetFilteredCheckRunsResponse {
     public List<CheckRunNode> getCheckRuns() {
       ImmutableList.Builder<CheckRunNode> runs = ImmutableList.builder();
       for (Object value : this.values()) {
-        if (value instanceof Map) {
-          Map<?, ?> connectionMap = (Map<?, ?>) value;
-          Object nodesObject = connectionMap.get("nodes");
-          if (nodesObject instanceof List) {
-            List<?> nodesList = (List<?>) nodesObject;
-            for (Object node : nodesList) {
-              if (node instanceof Map) {
-                runs.add(new CheckRunNode((Map<?, ?>) node));
-              }
+        if (value instanceof Map<?, ?> connectionMap
+            && connectionMap.get("nodes") instanceof List<?> nodesList) {
+          for (Object node : nodesList) {
+            if (node instanceof Map<?, ?> nodeMap) {
+              runs.add(new CheckRunNode(nodeMap));
             }
           }
         }
       }
       return runs.build();
     }
+  }
+
+  /**
+   * Returns {@code value} as a String, or null if it is not one.
+   *
+   * <p>The untyped maps held by {@link CheckSuiteNode} represent a JSON {@code null} with a
+   * placeholder object (see {@link com.google.api.client.util.Data#nullOf}) rather than a Java
+   * null, so values read from them cannot be cast directly.
+   */
+  @Nullable
+  private static String asString(Object value) {
+    return value instanceof String string ? string : null;
+  }
+
+  /** Returns {@code value} as a Map, or null if it is not one. See {@link #asString}. */
+  @Nullable
+  private static Map<?, ?> asMap(Object value) {
+    return value instanceof Map<?, ?> map ? map : null;
   }
 
   /** Node structure for check run details. */
@@ -146,12 +161,13 @@ public class GetFilteredCheckRunsResponse {
     private final CheckSuiteDetails checkSuite;
 
     public CheckRunNode(Map<?, ?> map) {
-      this.id = (String) map.get("id");
-      this.name = (String) map.get("name");
-      this.status = (String) map.get("status");
-      this.conclusion = (String) map.get("conclusion");
-      this.detailsUrl = (String) map.get("detailsUrl");
-      Map<?, ?> suiteMap = (Map<?, ?>) map.get("checkSuite");
+      this.id = asString(map.get("id"));
+      this.name = asString(map.get("name"));
+      this.status = asString(map.get("status"));
+      // Null until the check run completes.
+      this.conclusion = asString(map.get("conclusion"));
+      this.detailsUrl = asString(map.get("detailsUrl"));
+      Map<?, ?> suiteMap = asMap(map.get("checkSuite"));
       this.checkSuite = suiteMap != null ? new CheckSuiteDetails(suiteMap) : null;
     }
 
@@ -186,9 +202,9 @@ public class GetFilteredCheckRunsResponse {
     private final AppDetails app;
 
     public CheckSuiteDetails(Map<?, ?> map) {
-      Map<?, ?> commitMap = (Map<?, ?>) map.get("commit");
+      Map<?, ?> commitMap = asMap(map.get("commit"));
       this.commit = commitMap != null ? new CommitSha(commitMap) : null;
-      Map<?, ?> appMap = (Map<?, ?>) map.get("app");
+      Map<?, ?> appMap = asMap(map.get("app"));
       this.app = appMap != null ? new AppDetails(appMap) : null;
     }
 
@@ -206,7 +222,7 @@ public class GetFilteredCheckRunsResponse {
     private final String oid;
 
     public CommitSha(Map<?, ?> map) {
-      this.oid = (String) map.get("oid");
+      this.oid = asString(map.get("oid"));
     }
 
     public String getOid() {
@@ -221,10 +237,9 @@ public class GetFilteredCheckRunsResponse {
     private final String slug;
 
     public AppDetails(Map<?, ?> map) {
-      Number dbId = (Number) map.get("databaseId");
-      this.databaseId = dbId != null ? dbId.longValue() : null;
-      this.name = (String) map.get("name");
-      this.slug = (String) map.get("slug");
+      this.databaseId = map.get("databaseId") instanceof Number dbId ? dbId.longValue() : null;
+      this.name = asString(map.get("name"));
+      this.slug = asString(map.get("slug"));
     }
 
     public Long getDatabaseId() {

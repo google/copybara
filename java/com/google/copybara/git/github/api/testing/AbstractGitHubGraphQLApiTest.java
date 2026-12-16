@@ -239,4 +239,60 @@ public abstract class AbstractGitHubGraphQLApiTest {
         .isEqualTo(new GitHubApp(3000000000L, "github-actions", "GitHub Actions"));
     assertThat(checkRun.getApp().getId()).isEqualTo(StarlarkInt.of(3000000000L));
   }
+
+  @Test
+  public void testGetCheckRuns_inProgressRunWithNullFields() throws Exception {
+    String responseJson =
+        """
+        {
+          "data": {
+            "repository": {
+              "object": {
+                "associatedPullRequests": {
+                  "nodes": [{"number": 1234}]
+                },
+                "checkSuites": {
+                  "nodes": [
+                    {
+                      "id": "CS_123",
+                      "filter_0": {
+                        "nodes": [
+                          {
+                            "id": "CR_123",
+                            "name": "cla/google",
+                            "status": "IN_PROGRESS",
+                            "conclusion": null,
+                            "detailsUrl": null,
+                            "checkSuite": {
+                              "commit": {"oid": "123456"},
+                              "app": null
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": null
+                  }
+                }
+              }
+            }
+          }
+        }
+        """;
+    trainMockPost((r) -> true, responseJson.getBytes(UTF_8));
+
+    ImmutableList<CheckRun> checkRuns =
+        api.getCheckRunsByNameFilter("google", "copybara", "123456", ImmutableSet.of("cla/google"));
+
+    CheckRun checkRun = Iterables.getOnlyElement(checkRuns);
+    assertThat(checkRun.getName()).isEqualTo("cla/google");
+    assertThat(checkRun.getStatus()).isEqualTo("in_progress");
+    assertThat(checkRun.getConclusion()).isNull();
+    assertThat(checkRun.getDetailUrl()).isNull();
+    assertThat(checkRun.getApp()).isNull();
+    assertThat(checkRun.getSha()).isEqualTo("123456");
+  }
 }
