@@ -42,6 +42,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
@@ -170,9 +171,32 @@ public final class CliJjRepository implements JjRepository {
               tipChangeId, onto.id(), newTips));
     }
     CommitId newTip = new CommitId(newTips.get(0));
-    boolean hasConflicts =
-        !logCommitIds(String.format("conflicts() & (%s..%s)", onto.id(), newTip.id())).isEmpty();
-    return new RebaseResult(hasConflicts, newTip);
+    ImmutableList<String> lines =
+        runJjLog(
+            String.format("%s..%s", onto.id(), newTip.id()),
+            "commit_id ++ \" \" ++ conflict ++ \"\\n\"");
+    ImmutableList.Builder<CommitId> rebased = ImmutableList.builder();
+    ImmutableList.Builder<CommitId> conflicted = ImmutableList.builder();
+    for (String line : lines.reverse()) {
+      int space = line.indexOf(' ');
+      if (space <= 0 || space == line.length() - 1) {
+        throw new RepoException(
+            String.format("Unexpected jj log output for rebase inspection: '%s'", line));
+      }
+      CommitId commitId = new CommitId(line.substring(0, space));
+      rebased.add(commitId);
+      String conflict = line.substring(space + 1);
+      if (conflict.equals("true")) {
+        conflicted.add(commitId);
+      } else if (!conflict.equals("false")) {
+        throw new RepoException(
+            String.format("Unexpected jj log output for rebase inspection: '%s'", line));
+      }
+    }
+    ImmutableList<CommitId> rebasedCommitIds = rebased.build();
+    ImmutableList<CommitId> conflictedCommitIds = conflicted.build();
+    return new RebaseResult(
+        !conflictedCommitIds.isEmpty(), newTip, onto, rebasedCommitIds, conflictedCommitIds);
   }
 
   @Override
@@ -212,6 +236,17 @@ public final class CliJjRepository implements JjRepository {
       checkout(result.tipCommitId(), dir);
     }
     return result;
+  }
+
+  @Override
+  public Optional<String> describeHandoff(RebaseResult result) {
+    checkNotNull(result);
+    CommitId target =
+        result.conflictedCommitIds().isEmpty()
+            ? result.tipCommitId()
+            : result.conflictedCommitIds().get(0);
+    return Optional.of(
+        String.format("Resolve locally with: jj --repository %s edit %s", repoDir, target.id()));
   }
 
   /**

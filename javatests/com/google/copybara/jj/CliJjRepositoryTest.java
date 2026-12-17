@@ -259,6 +259,10 @@ public final class CliJjRepositoryTest {
     repo.checkout(result.tipCommitId(), targetDir);
 
     assertThat(result.hasConflicts()).isFalse();
+    assertThat(result.baseCommitId()).isEqualTo(imported);
+    assertThat(result.rebasedCommitIds()).hasSize(3);
+    assertThat(result.rebasedCommitIds().get(2)).isEqualTo(result.tipCommitId());
+    assertThat(result.conflictedCommitIds()).isEmpty();
     assertThatPath(targetDir)
         .containsFile("upstream.txt", "imported\n")
         .containsFile("patch1.txt", "patched\n")
@@ -287,6 +291,37 @@ public final class CliJjRepositoryTest {
     RebaseResult result = repo.rebase(patch1, patch2, imported);
 
     assertThat(result.hasConflicts()).isTrue();
+    assertThat(result.baseCommitId()).isEqualTo(imported);
+    assertThat(result.rebasedCommitIds()).hasSize(2);
+    assertThat(result.rebasedCommitIds().get(1)).isEqualTo(result.tipCommitId());
+    assertThat(result.conflictedCommitIds()).containsExactly(result.rebasedCommitIds().get(0));
+  }
+
+  @Test
+  public void describeHandoff_withConflictedCommits_targetsEarliestConflictedCommit() {
+    CommitId base = new CommitId("base000");
+    CommitId first = new CommitId("conflicted111");
+    CommitId tip = new CommitId("tip222");
+    RebaseResult result =
+        new RebaseResult(
+            /* hasConflicts= */ true,
+            tip,
+            base,
+            ImmutableList.of(first, tip),
+            ImmutableList.of(first));
+
+    assertThat(repo.describeHandoff(result))
+        .hasValue(
+            String.format("Resolve locally with: jj --repository %s edit conflicted111", repoDir));
+  }
+
+  @Test
+  public void describeHandoff_withoutConflictedCommits_fallsBackToTip() {
+    CommitId tip = new CommitId("abc123def456");
+
+    assertThat(repo.describeHandoff(new RebaseResult(/* hasConflicts= */ false, tip)))
+        .hasValue(
+            String.format("Resolve locally with: jj --repository %s edit abc123def456", repoDir));
   }
 
   @Test

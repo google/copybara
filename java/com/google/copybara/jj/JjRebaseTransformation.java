@@ -47,6 +47,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.starlark.java.syntax.Location;
@@ -67,8 +68,8 @@ import net.starlark.java.syntax.Location;
  *       (C_1..C_N).
  *   <li>Rebases C_1..C_N onto the new upstream files (V_new) currently in the checkout directory.
  *   <li>Writes the tip of the rebased stack to the checkout directory. If any rebased commit has
- *       conflicts, fails with a {@link ValidationException} and keeps the conflicted stack in the
- *       jj repository.
+ *       conflicts, fails with a {@link PatchConflictException} and keeps the conflicted stack in
+ *       the jj repository.
  * </ol>
  *
  * <p>The checkout directory must use the same layout as the destination (for example, run this
@@ -180,11 +181,14 @@ public final class JjRebaseTransformation implements Transformation {
           repo.rebaseOnto(checkoutDir, "Imported upstream", firstPatch, lastPatch);
       if (result.hasConflicts()) {
         String tip = result.tipCommitId().id();
-        throw new ValidationException(
+        String baseMessage =
             String.format(
                 "Rebasing the transformations onto the imported upstream produced conflicts. The"
                     + " conflicted jj commit stack ends at commit %s.",
-                tip));
+                tip);
+        Optional<String> handoff = repo.describeHandoff(result);
+        String message = handoff.map(hint -> baseMessage + " " + hint).orElse(baseMessage);
+        throw new PatchConflictException(message, PatchConflictException.Kind.CONFLICT, result);
       }
       return TransformationStatus.success();
     } finally {

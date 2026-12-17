@@ -31,6 +31,8 @@ import com.google.copybara.WriterContext;
 import com.google.copybara.authoring.Author;
 import com.google.copybara.exception.RepoException;
 import com.google.copybara.exception.ValidationException;
+import com.google.copybara.jj.JjRepository.CommitId;
+import com.google.copybara.jj.JjRepository.RebaseResult;
 import com.google.copybara.testing.DummyOrigin;
 import com.google.copybara.testing.DummyRevision;
 import com.google.copybara.testing.OptionsBuilder;
@@ -47,6 +49,7 @@ import com.google.copybara.util.console.testing.TestingConsole;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import javax.annotation.Nullable;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -166,15 +169,71 @@ public final class JjRebaseTransformationTest {
   }
 
   @Test
-  public void transform_upstreamChangesPatchedLine_throwsWithConflictedTip() throws Exception {
+  public void transform_upstreamChangesPatchedLine_throwsPatchConflictException() throws Exception {
     writeFile(destinationDir, "a\nb\npatched\n");
     writeFile(checkoutDir, "a\nb\nupstream c\n");
     JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
 
-    ValidationException e =
-        assertThrows(ValidationException.class, () -> transformation.transform(newWork()));
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
 
-    assertThat(e).hasMessageThat().containsMatch("ends at commit [0-9a-f]+\\.");
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.CONFLICT);
+    assertThat(e.getBaseCommitId()).isNotNull();
+    assertThat(e.getRebasedCommitIds()).containsExactly(e.getTipCommitId());
+    assertThat(e.getConflictedCommitIds()).containsExactly(e.getTipCommitId());
+    assertThat(e).hasMessageThat().contains("ends at commit " + e.getTipCommitId().id() + ".");
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "jj --repository " + workdir.resolve("jj_repo") + " edit " + e.getTipCommitId().id());
+  }
+
+  @Test
+  public void transform_conflictWithNoHandoffHint_formatsMessageWithoutTrailingSpace()
+      throws Exception {
+    writeFile(destinationDir, "a\nb\npatched\n");
+    writeFile(checkoutDir, "a\nb\nupstream c\n");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+    CommitId base = new CommitId("base0001");
+    CommitId tip = new CommitId("tip0001");
+    JjRepository stubRepo =
+        new JjRepository() {
+          private int commits = 0;
+
+          @Override
+          public CommitId commitTree(Path sourceDir, String message) {
+            return new CommitId("c" + (++commits));
+          }
+
+          @Override
+          public CommitId commitTree(Path sourceDir, String message, @Nullable CommitId parent) {
+            return new CommitId("c" + (++commits));
+          }
+
+          @Override
+          public RebaseResult rebaseOnto(
+              Path dir, String message, CommitId stackRoot, CommitId stackTip) {
+            return new RebaseResult(
+                /* hasConflicts= */ true, tip, base, ImmutableList.of(tip), ImmutableList.of(tip));
+          }
+        };
+    TransformWork work =
+        TransformWorks.of(
+                checkoutDir, "message", console, new PathDestinationReader(destinationDir))
+            .withJjRepository(LazyResourceLoader.memoized(c -> stubRepo))
+            .withDestinationFiles(Glob.ALL_FILES);
+
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(work));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.CONFLICT);
+    assertThat(e.getTipCommitId()).isEqualTo(tip);
+    assertThat(e.getBaseCommitId()).isEqualTo(base);
+    assertThat(e)
+        .hasMessageThat()
+        .isEqualTo(
+            "Rebasing the transformations onto the imported upstream produced conflicts. The"
+                + " conflicted jj commit stack ends at commit tip0001.");
   }
 
   @Test

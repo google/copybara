@@ -408,6 +408,7 @@ public class MainTest {
 
   @Test
   public void testShutdownCalled() {
+    Main.CommandResult[] captured = new Main.CommandResult[1];
     Main main =
         new Main() {
           @Override
@@ -416,10 +417,12 @@ public class MainTest {
           @Override
           protected void shutdown(CommandResult result) {
             called = true;
+            captured[0] = result;
           }
         };
     main.run(args);
     assertThat(called).isTrue();
+    assertThat(captured[0].exception()).isNotNull();
   }
 
   @Test

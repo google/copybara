@@ -22,6 +22,7 @@ CORE = [
     "CliJjRepository.java",
     "JjRepository.java",
     "JjRepositoryHandle.java",
+    "PatchConflictException.java",
 ]
 
 JAVACOPTS = [

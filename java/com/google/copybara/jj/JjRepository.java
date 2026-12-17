@@ -19,10 +19,12 @@ package com.google.copybara.jj;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 
+import com.google.common.collect.ImmutableList;
 import com.google.copybara.exception.RepoException;
 import com.google.errorprone.annotations.CanIgnoreReturnValue;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Optional;
 import javax.annotation.Nullable;
 
 /**
@@ -46,10 +48,30 @@ public interface JjRepository {
    *
    * @param hasConflicts whether any commit in the rebased stack contains conflicted files
    * @param tipCommitId the new commit identifier of the tip of the rebased stack
+   * @param baseCommitId the new base commit identifier that the stack was rebased onto, if known
+   * @param rebasedCommitIds all rebased patch commit identifiers in oldest-first order
+   * @param conflictedCommitIds the subset of rebased commit identifiers that contain conflicts, in
+   *     oldest-first order
    */
-  record RebaseResult(boolean hasConflicts, CommitId tipCommitId) {
+  record RebaseResult(
+      boolean hasConflicts,
+      CommitId tipCommitId,
+      @Nullable CommitId baseCommitId,
+      ImmutableList<CommitId> rebasedCommitIds,
+      ImmutableList<CommitId> conflictedCommitIds) {
     public RebaseResult {
       checkNotNull(tipCommitId, "tipCommitId cannot be null");
+      checkNotNull(rebasedCommitIds, "rebasedCommitIds cannot be null");
+      checkNotNull(conflictedCommitIds, "conflictedCommitIds cannot be null");
+    }
+
+    public RebaseResult(boolean hasConflicts, CommitId tipCommitId) {
+      this(
+          hasConflicts,
+          tipCommitId,
+          /* baseCommitId= */ null,
+          ImmutableList.of(),
+          ImmutableList.of());
     }
   }
 
@@ -102,4 +124,12 @@ public interface JjRepository {
    */
   RebaseResult rebaseOnto(Path dir, String message, CommitId stackRoot, CommitId stackTip)
       throws RepoException, IOException;
+
+  /**
+   * Returns a human-readable hint explaining how to inspect or resolve the rebased stack described
+   * by {@code result} in this repository backend, if available.
+   */
+  default Optional<String> describeHandoff(RebaseResult result) {
+    return Optional.empty();
+  }
 }
