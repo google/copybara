@@ -23,6 +23,7 @@ java_library(
         "CpuProfiler.java",
         "Debug.java",
         "Dict.java",
+        "EllipsisValue.java",
         "Eval.java",
         "EvalException.java",
         "EvalUtils.java",
@@ -65,10 +66,12 @@ java_library(
         "Structure.java",
         "SymbolGenerator.java",
         "Tuple.java",
-        "TypeChecker.java",
         "TypeConstructorValue.java",
     ],
     visibility = ["//third_party/bazel/main/java/net/starlark/java:clients"],
+    exports = [
+        ":print_handler",
+    ],
     deps = [
         # Do not add Bazel or Google dependencies here!
         "//third_party/bazel/main/java/net/starlark/java/annot",
@@ -79,24 +82,18 @@ java_library(
         "//third_party:flogger",
         "//third_party:guava",
         "//third_party:jsr305",
-        ":cpu_profiler_native_support",
+        ":print_handler",
     ],
 )
 
 java_library(
-    name = "cpu_profiler_native_support",
-    srcs = ["CpuProfilerNativeSupport.java"],
+    name = "print_handler",
+    srcs = ["PrintHandler.java"],
     visibility = ["//third_party/bazel/main/java/net/starlark/java:clients"],
-)
-
-java_library(
-    name = "cpu_profiler_native_support_impl",
-    srcs = [
-        "CpuProfilerNativeSupportImpl.java",
-        "JNI.java",
+    # Do not add Bazel or Google dependencies here!
+    deps = [
+        "//third_party/bazel/main/java/net/starlark/java/syntax:location",
     ],
-    visibility = ["//third_party/bazel/main/java/net/starlark/java:clients"],
-    deps = [":cpu_profiler_native_support"],
 )
 
 # Dynamic library for Starlark CPU profiler.

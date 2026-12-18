@@ -43,7 +43,6 @@ java_library(
         "Lexer.java",
         "ListExpression.java",
         "LoadStatement.java",
-        "Location.java",
         "Node.java",
         "NodePrinter.java",
         "NodeVisitor.java",
@@ -58,7 +57,6 @@ java_library(
         "StarlarkType.java",
         "Statement.java",
         "StringLiteral.java",
-        "SyntaxError.java",
         "SyntaxUtils.java",
         "TokenKind.java",
         "TypeAliasStatement.java",
@@ -73,13 +71,42 @@ java_library(
         "VarStatement.java",
     ],
     visibility = ["//third_party/bazel/main/java/net/starlark/java:clients"],
+    exports = [
+        ":location",
+        ":syntax_error",
+    ],
     # Do not add Bazel or Google dependencies here!
     deps = [
+        ":location",
+        ":syntax_error",
         "//third_party:autovalue",
         "//third_party:error_prone",
         "//third_party:guava",
         "//third_party:guava_base",
         "//third_party:jsr305",
         "//third_party/bazel/main/java/net/starlark/java/spelling",
+    ],
+)
+
+java_library(
+    name = "location",
+    srcs = ["Location.java"],
+    visibility = ["//third_party/bazel/main/java/net/starlark/java:clients"],
+    # Do not add Bazel or Google dependencies here!
+    deps = [
+        "//third_party:guava_base",
+        "//third_party:jsr305",
+    ],
+)
+
+java_library(
+    name = "syntax_error",
+    srcs = ["SyntaxError.java"],
+    visibility = ["//third_party/bazel/main/java/net/starlark/java:clients"],
+    # Do not add Bazel or Google dependencies here!
+    deps = [
+        ":location",
+        "//third_party:guava",
+        "//third_party:guava_base",
     ],
 )

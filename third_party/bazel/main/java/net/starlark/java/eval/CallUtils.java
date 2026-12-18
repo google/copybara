@@ -20,6 +20,7 @@ import static java.util.Comparator.comparing;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.reflect.TypeToken;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -30,7 +31,9 @@ import javax.annotation.Nullable;
 import net.starlark.java.annot.StarlarkAnnotations;
 import net.starlark.java.annot.StarlarkBuiltin;
 import net.starlark.java.annot.StarlarkMethod;
+import net.starlark.java.annot.StarlarkOperator;
 import net.starlark.java.syntax.StarlarkType;
+import net.starlark.java.syntax.TokenKind;
 import net.starlark.java.syntax.TypeConstructor;
 import net.starlark.java.syntax.TypeContext;
 import net.starlark.java.syntax.Types;
@@ -138,23 +141,34 @@ public final class CallUtils {
 
   private static final class StarlarkBuiltinAutoType extends StarlarkType {
     // Invariant: a StarlarkBuiltinAutoType must not contain any pointer path to a ClassDescriptor.
-    private final String name;
+    private final String typeRepr;
     private final Class<?> clazz;
 
     private StarlarkBuiltinAutoType(Class<?> clazz) {
-      this.name = StarlarkAnnotations.getStarlarkTypeName(clazz);
+      this.typeRepr = StarlarkAnnotations.typeRepr(clazz);
       this.clazz = clazz;
     }
 
-    // TODO: #28325 - Populate supertypes where possible. If a class implements eval.Sequence, its
-    // StarlarkBuiltinAutoType should have `Sequence` as a supertype. The StarlarkType hierarchy
-    // should be compatible with the Java inheritance hierarchy.
+    // TODO: #28325 - Verify that the StarlarkType hierarchy is compatible with the Java inheritance
+    // hierarchy.
     static ImmutableList<StarlarkType> buildSupertypes(
         Class<?> clazz, ClassDescriptor classDescriptor) {
       ImmutableList.Builder<StarlarkType> builder = ImmutableList.builder();
       if (classDescriptor.selfCall != null) {
         // Values of a self-call type are callable, with the self-call method's signature.
         builder.add(classDescriptor.selfCall.getStarlarkType());
+      } else if (StarlarkCallable.class.isAssignableFrom(clazz)) {
+        // StarlarkCallable implementations are callable, with an unspecified signature.
+        builder.add(Types.ANY_CALLABLE);
+      }
+      if (Sequence.class.isAssignableFrom(clazz)) {
+        StarlarkType elementType =
+            starlarkTypeFromJavaGenericTypeArg(clazz, Sequence.class, /* index= */ 0);
+        builder.add(Types.sequence(elementType));
+      } else if (StarlarkIterable.class.isAssignableFrom(clazz)) {
+        StarlarkType elementType =
+            starlarkTypeFromJavaGenericTypeArg(clazz, StarlarkIterable.class, /* index= */ 0);
+        builder.add(Types.iterable(elementType));
       }
       if (StarlarkAnnotations.isAssignableToStructType(clazz)) {
         if (StarlarkAnnotations.getStarlarkBuiltin(clazz).isStructType()) {
@@ -176,6 +190,24 @@ public final class CallUtils {
       return builder.build();
     }
 
+    /**
+     * Returns the {@link StarlarkType} corresponding to the Java type of the index-th type argument
+     * of the given base class extended by, or interface implemented by, a given Java class. Falls
+     * back to {@link Types#ANY} if the type argument is not a {@link Class}.
+     *
+     * <p>For example, given {@code class MyDict<T> extends Map<String, T>}, {@code
+     * starlarkTypeFromJavaGenericTypeArg(MyDict.class, Map.class, 0)} returns {@link Types#STR},
+     * while {@code starlarkTypeFromJavaGenericTypeArg(MyDict.class, Map.class, 1)} returns {@link
+     * Types#ANY}.
+     */
+    // TODO: #27370 - Support non-Class type arguments.
+    private static StarlarkType starlarkTypeFromJavaGenericTypeArg(
+        Class<?> clazz, Class<?> genericBaseClass, int index) {
+      return Starlark.getStarlarkTypeFromJavaType(
+          TypeToken.of(clazz).resolveType(genericBaseClass.getTypeParameters()[index]).getType(),
+          /* objectIsAny= */ true);
+    }
+
     @Override
     public ImmutableList<StarlarkType> getSupertypes(TypeContext context) {
       return checkNotNull(context.getStarlarkBuiltinAutoTypeSupertypes(clazz));
@@ -188,8 +220,128 @@ public final class CallUtils {
     }
 
     @Override
-    public String toString() {
-      return name;
+    public String typeRepr() {
+      return typeRepr;
+    }
+
+    /**
+     * Type information for a class's containsKey() and getIndex() operator implementations.
+     * Extracted from {@link StarlarkOperator} annotations and the Java method's signature.
+     *
+     * <p>See {@link StarlarkMembershipTestable}, {@link StarlarkIndexable}, and {@link
+     * StarlarkIndexable.Threaded}.
+     */
+    private record OperatorTypes(
+        @Nullable StarlarkType containsKeyArgType,
+        @Nullable StarlarkType getIndexArgType,
+        @Nullable StarlarkType getIndexReturnType) {}
+
+    // Per-class type information about index/membership operator implementations. Null if the class
+    // doesn't implement the relevant operators. Computed lazily in a separate ClassValue to break
+    // potential circular dependencies between a StarlarkBuiltinAutoType and its operator types
+    // (e.g., if a StarlarkBuiltinAutoType allows testing for membership of values of its own type).
+    private static final ClassValue<OperatorTypes> operatorTypesCache =
+        new ClassValue<OperatorTypes>() {
+          @Override
+          @Nullable
+          protected OperatorTypes computeValue(Class<?> clazz) {
+            return computeOperatorTypes(clazz);
+          }
+        };
+
+    @Nullable
+    private static OperatorTypes computeOperatorTypes(Class<?> clazz) {
+      StarlarkType containsKeyArgType = null;
+      // Match EvalUtils.binaryOp dispatch order: StarlarkMembershipTestable before
+      // StarlarkIndexable.Threaded.
+      Method containsKeyMethod = null;
+      if (StarlarkMembershipTestable.class.isAssignableFrom(clazz)) {
+        containsKeyMethod =
+            getPublicMethod(clazz, "containsKey", StarlarkSemantics.class, Object.class);
+      } else if (StarlarkIndexable.Threaded.class.isAssignableFrom(clazz)) {
+        containsKeyMethod =
+            getPublicMethod(
+                clazz, "containsKey", StarlarkThread.class, StarlarkSemantics.class, Object.class);
+      }
+      if (containsKeyMethod != null) {
+        @Nullable
+        StarlarkOperator annot = StarlarkAnnotations.getStarlarkOperator(clazz, containsKeyMethod);
+        containsKeyArgType =
+            annot != null && annot.allowedKeyTypes().length > 0
+                ? MethodDescriptor.starlarkTypeFromAnnotation(
+                    annot.allowedKeyTypes(), /* objectIsAny= */ false)
+                : Types.ANY;
+      }
+
+      StarlarkType getIndexArgType = null;
+      StarlarkType getIndexReturnType = null;
+      // Match EvalUtils.index dispatch order: StarlarkIndexable.Threaded before StarlarkIndexable.
+      Method getIndexMethod = null;
+      if (StarlarkIndexable.Threaded.class.isAssignableFrom(clazz)) {
+        getIndexMethod =
+            getPublicMethod(
+                clazz, "getIndex", StarlarkThread.class, StarlarkSemantics.class, Object.class);
+      } else if (StarlarkIndexable.class.isAssignableFrom(clazz)) {
+        getIndexMethod = getPublicMethod(clazz, "getIndex", StarlarkSemantics.class, Object.class);
+      }
+      if (getIndexMethod != null) {
+        @Nullable
+        StarlarkOperator annot = StarlarkAnnotations.getStarlarkOperator(clazz, getIndexMethod);
+        getIndexArgType =
+            annot != null && annot.allowedKeyTypes().length > 0
+                ? MethodDescriptor.starlarkTypeFromAnnotation(
+                    annot.allowedKeyTypes(), /* objectIsAny= */ false)
+                : Types.ANY;
+        getIndexReturnType =
+            annot != null && annot.returnTypes().length > 0
+                ? MethodDescriptor.starlarkTypeFromAnnotation(
+                    annot.returnTypes(), /* objectIsAny= */ true)
+                : Starlark.getStarlarkTypeFromJavaType(
+                    getIndexMethod.getGenericReturnType(), /* objectIsAny= */ true);
+      }
+
+      if (containsKeyMethod == null && getIndexMethod == null) {
+        return null;
+      }
+      return new OperatorTypes(containsKeyArgType, getIndexArgType, getIndexReturnType);
+    }
+
+    private static Method getPublicMethod(Class<?> clazz, String name, Class<?>... paramTypes) {
+      try {
+        return clazz.getMethod(name, paramTypes);
+      } catch (NoSuchMethodException e) {
+        throw new IllegalStateException(
+            String.format("%s missing expected method %s", clazz, name), e);
+      }
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType inferBinaryOperator(
+        TokenKind operator, StarlarkType that, boolean thisLeft, TypeContext context) {
+      if ((operator == TokenKind.IN || operator == TokenKind.NOT_IN) && !thisLeft) {
+        @Nullable OperatorTypes ops = operatorTypesCache.get(clazz);
+        if (ops != null
+            && ops.containsKeyArgType() != null
+            && StarlarkType.assignableFrom(ops.containsKeyArgType(), that, context)) {
+          return Types.BOOL;
+        }
+      }
+      return null;
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType inferIndex(StarlarkType keyType, TypeContext context)
+        throws IndexException {
+      @Nullable OperatorTypes ops = operatorTypesCache.get(clazz);
+      if (ops == null || ops.getIndexArgType() == null) {
+        return null;
+      }
+      if (StarlarkType.assignableFrom(ops.getIndexArgType(), keyType, context)) {
+        return ops.getIndexReturnType();
+      }
+      throw new IndexException(ops.getIndexArgType());
     }
   }
 
@@ -201,7 +353,11 @@ public final class CallUtils {
           Class<?> parentWithStarlarkBuiltin =
               StarlarkAnnotations.getParentWithStarlarkBuiltin(clazz);
           if (parentWithStarlarkBuiltin == null) {
-            // Not annotated as @StarlarkBuiltin - treat as Object.
+            // Not annotated as @StarlarkBuiltin - treat as Object unless special.
+            @Nullable StarlarkType fixedStarlarkType = getFixedStarlarkType(clazz);
+            if (fixedStarlarkType != null) {
+              return fixedStarlarkType;
+            }
             return Types.OBJECT;
           } else if (parentWithStarlarkBuiltin != clazz) {
             // Subclasses of a @StarlarkBuiltin class share the same auto-generated type.
@@ -240,8 +396,7 @@ public final class CallUtils {
     if (type == null) {
       return null;
     }
-    return TypeConstructorValue.of(
-        Types.wrapType(StarlarkAnnotations.getStarlarkTypeName(clazz), type));
+    return TypeConstructorValue.of(Types.wrapType(StarlarkAnnotations.typeRepr(clazz), type));
   }
 
   /**
@@ -251,7 +406,7 @@ public final class CallUtils {
    * <p>This class is public for the benefit of serialization in Bazel. Other code outside the
    * Starlark interpreter should not rely on it.
    */
-  public static class BuiltinManager {
+  public static class BuiltinManager implements TypeContext {
 
     private final StarlarkSemantics semantics;
 
@@ -309,15 +464,6 @@ public final class CallUtils {
     }
 
     /**
-     * Returns the supertypes of the generated Starlark type associated with the given Java class,
-     * or null if no such generated type exists.
-     */
-    @Nullable
-    ImmutableList<StarlarkType> getStarlarkBuiltinAutoTypeSupertypes(Class<?> clazz) {
-      return getClassDescriptor(clazz).starlarkBuiltinAutoTypeSupertypes;
-    }
-
-    /**
      * Returns a {@link MethodDescriptor} object representing a function which calls the selfCall
      * java method of the given object (the {@link StarlarkMethod} method with {@link
      * StarlarkMethod#selfCall()} set to true). Returns null if no such method exists.
@@ -338,6 +484,64 @@ public final class CallUtils {
         return null;
       }
       return descriptor.getMethod();
+    }
+
+    // TypeContext implementation //
+
+    @Override
+    @Nullable
+    public StarlarkType getStrFieldType(String name) {
+      MethodDescriptor desc = getAnnotatedMethods(String.class).get(name);
+      return desc == null ? null : desc.getStarlarkType();
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType getListFieldType(String name) {
+      MethodDescriptor desc = getAnnotatedMethods(StarlarkList.class).get(name);
+      return desc == null ? null : desc.getStarlarkType();
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType getDictFieldType(String name) {
+      MethodDescriptor desc = getAnnotatedMethods(Dict.class).get(name);
+      return desc == null ? null : desc.getStarlarkType();
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType getSetFieldType(String name) {
+      MethodDescriptor desc = getAnnotatedMethods(StarlarkSet.class).get(name);
+      return desc == null ? null : desc.getStarlarkType();
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType getStarlarkBuiltinFieldType(Class<?> clazz, String fieldName) {
+      if (StarlarkAnnotations.getStarlarkBuiltin(clazz) == null) {
+        // Support only @StarlarkBuiltin annotated classes, not @StarlarkLibrary ones.
+        return null;
+      }
+      MethodDescriptor desc = getAnnotatedMethods(clazz).get(fieldName);
+      return desc == null ? null : desc.getStarlarkType();
+    }
+
+    @Override
+    @Nullable
+    public StarlarkType getSelfCallMethodType(Class<?> clazz) {
+      if (StarlarkAnnotations.getStarlarkBuiltin(clazz) == null) {
+        // Support only @StarlarkBuiltin annotated classes, not @StarlarkLibrary ones.
+        return null;
+      }
+      MethodDescriptor desc = getSelfCallMethodDescriptor(clazz);
+      return desc == null ? null : desc.getStarlarkType();
+    }
+
+    @Override
+    @Nullable
+    public ImmutableList<StarlarkType> getStarlarkBuiltinAutoTypeSupertypes(Class<?> clazz) {
+      return getClassDescriptor(clazz).starlarkBuiltinAutoTypeSupertypes;
     }
   }
 
@@ -394,7 +598,7 @@ public final class CallUtils {
     classDescriptor.selfCall = selfCall;
     classDescriptor.methods = ImmutableMap.copyOf(methods);
     classDescriptor.typeConstructor = associatedTypeConstructor;
-    if (getFixedStarlarkType(clazz) == null && wantStarlarkBuiltinAutoType(clazz)) {
+    if (wantStarlarkBuiltinAutoType(clazz)) {
       if (classDescriptor.typeConstructor == null) {
         classDescriptor.typeConstructor =
             Types.wrapType(
@@ -409,11 +613,15 @@ public final class CallUtils {
 
   /**
    * Returns true if a {@link StarlarkBuiltinAutoType} should be generated for the given class. This
-   * is the case if the class is annotated as {@link StarlarkBuiltin}, and does not override {@link
-   * StarlarkValue#getStarlarkType}.
+   * is the case if the class is annotated as {@link StarlarkBuiltin}, doesn't override {@link
+   * StarlarkValue#getStarlarkType}, and doesn't have a {@link #getFixedStarlarkType fixed Starlark
+   * type}.
    */
   private static boolean wantStarlarkBuiltinAutoType(Class<?> clazz) {
     if (StarlarkAnnotations.getStarlarkBuiltin(clazz) == null) {
+      return false;
+    }
+    if (getFixedStarlarkType(clazz) != null) {
       return false;
     }
     Method getter;
@@ -432,17 +640,51 @@ public final class CallUtils {
 
   /**
    * Certain Java classes/interfaces should be associated with a special fixed {@link StarlarkType}
-   * instead of a generated {@link StarlarkBuiltinAutoType}. Returns that fixed {@link
-   * StarlarkType}, or null otherwise.
+   * instead of a generated {@link StarlarkBuiltinAutoType}. In particular, this is the case for
+   * classes that have a static {@code getStarlarkType} or {@code getAssociatedTypeConstructor}
+   * method. Returns that fixed {@link StarlarkType}, or null otherwise.
+   *
+   * <p>Examples:
+   *
+   * <ul>
+   *   <li>Collections like {@link StarlarkList} and {@link Dict} have {@link StarlarkType}s that
+   *       cannot be derived from the value class's {@link StarlarkBuiltin} annotation. Instead, the
+   *       type is implemented elsewhere (e.g. in {@link Types}); since the type has a symbol that
+   *       can be used in Starlark type annotations, the type is associated with the value's Java
+   *       class via the {@code getAssociatedTypeConstructor} mechanism.
+   *   <li>Unmarked structures are typed as {@link Types.ANY_STRUCT}.
+   *   <li>Bazel's builtin providers require custom {@link StarlarkType}s. Those types don't have a
+   *       symbol in Starlark, and so are associated with the provider's Java class via the static
+   *       {@code getStarlarkType} mechanism.
+   * </ul>
    */
   @Nullable
   private static StarlarkType getFixedStarlarkType(Class<?> clazz) {
     @Nullable StarlarkBuiltin annotation = StarlarkAnnotations.getStarlarkBuiltin(clazz);
+    // Special case: Structure.class is unannotated, but represents an arbitrary struct type (and
+    // the same should hold for its unannotated implementations).
+    if (annotation == null && Structure.class.isAssignableFrom(clazz)) {
+      return Types.ANY_STRUCT;
+    }
+
     if (annotation != null && annotation.isStructType()) {
       // Interpret com.google.devtools.build.lib.starlarkbuildapi.core.StructApi as a marker for
       // an arbitrary struct type.
       return Types.ANY_STRUCT;
     }
+
+    // If the class is a StarlarkValue and has a static getStarlarkType method, use it.
+    @Nullable StarlarkType staticStarlarkType = getStaticStarlarkType(clazz);
+    if (staticStarlarkType != null) {
+      return staticStarlarkType;
+    }
+
+    // If the class has a getAssociatedTypeConstructor method, invoke it to construct a type.
+    @Nullable TypeConstructor associatedTypeConstructor = getAssociatedTypeConstructor(clazz);
+    if (associatedTypeConstructor != null) {
+      return associatedTypeConstructor.createStarlarkType();
+    }
+
     return null;
   }
 
@@ -495,6 +737,53 @@ public final class CallUtils {
     } catch (IllegalAccessException | InvocationTargetException | RuntimeException e) {
       throw new IllegalArgumentException(
           String.format("Error invoking %s#getAssociatedTypeConstructor", clazz.getName()), e);
+    }
+  }
+
+  /**
+   * Returns the type identified by calling the given StarlarkValue subclass's static {@code
+   * getStarlarkType()} method, or null if it does not have such a method.
+   *
+   * @throws IllegalArgumentException if the method exists but has an unexpected signature, or if it
+   *     does not evaluate successfully
+   */
+  @Nullable
+  private static StarlarkType getStaticStarlarkType(Class<?> clazz) {
+    // Don't consider non-StarlarkValue classes.
+    if (!StarlarkValue.class.isAssignableFrom(clazz)) {
+      return null;
+    }
+
+    Method found = null;
+    for (Method m : clazz.getDeclaredMethods()) {
+      if (m.getName().equals("getStarlarkType") && Modifier.isStatic(m.getModifiers())) {
+        if (found != null) {
+          throw new IllegalArgumentException(
+              String.format(
+                  "Class %s has multiple static methods named getStarlarkType", clazz.getName()));
+        }
+        found = m;
+      }
+    }
+    if (found == null) {
+      return null;
+    }
+
+    // Signature check.
+    if (!Modifier.isPublic(found.getModifiers())
+        || !StarlarkType.class.isAssignableFrom(found.getReturnType())
+        || found.getParameterCount() != 0) {
+      throw new IllegalArgumentException(
+          String.format(
+              "Static method %s#getStarlarkType has an invalid signature; "
+                  + "expected 'public static StarlarkType getStarlarkType()'",
+              clazz.getName()));
+    }
+    try {
+      return (StarlarkType) found.invoke(null);
+    } catch (IllegalAccessException | InvocationTargetException | RuntimeException e) {
+      throw new IllegalArgumentException(
+          String.format("Error invoking %s#getStarlarkType", clazz.getName()), e);
     }
   }
 }

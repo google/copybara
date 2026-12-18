@@ -8098,7 +8098,7 @@ Implicit concatenation of strings is not allowed; use the <code>+</code> operato
 <a id="string.capitalize" aria-hidden="true"></a>
 ### string.capitalize
 
-Returns a copy of the string with its first character (if any) capitalized and the rest lowercased. This method does not support non-ascii characters. 
+Returns a copy of the string with its first character (if any) capitalized and the rest lowercased. This method does not support non-ascii characters.
 
 <code><a href="#string">string</a></code> <code>string.capitalize(<a href=#string.capitalize.self>self</a>)</code>
 
