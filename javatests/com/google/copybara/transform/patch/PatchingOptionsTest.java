@@ -502,6 +502,77 @@ public class PatchingOptionsTest {
     }
   }
 
+  @Test
+  public void tryPatchNoFuzz_gnuPatchFuzzMatch_returnsFalseWhileDefaultPatchSucceeds()
+      throws Exception {
+    setDefaultPatchImplementation();
+    writeFile(left, "file.txt", "a\nb\nc\nd\ne\n");
+    writeFile(right, "file.txt", "a\nb\npatched\nd\ne\n");
+    writeFile(destination, "file.txt", "changed a\nb\nc\nd\ne\n");
+    Path defaultDestination = createDir(tmpFolder.getRoot().toPath(), "default_destination");
+    writeFile(defaultDestination, "file.txt", "changed a\nb\nc\nd\ne\n");
+    byte[] diffContents = DiffUtil.diff(left, right, VERBOSE, System.getenv());
+
+    boolean applied =
+        options.patch.tryPatchNoFuzz(
+            destination, diffContents, NO_EXCLUDED, STRIP_SLASHES, /* reverse= */ false);
+
+    assertThat(applied).isFalse();
+    runPatch(defaultDestination, diffContents, /* reverse= */ false, STRIP_SLASHES, NO_EXCLUDED);
+    assertThatPath(defaultDestination)
+        .containsFile("file.txt", "changed a\nb\npatched\nd\ne\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void tryPatchNoFuzz_gnuPatchExactMatch_returnsTrue() throws Exception {
+    setDefaultPatchImplementation();
+    writeFile(left, "file.txt", "a\nb\nc\nd\ne\n");
+    writeFile(right, "file.txt", "a\nb\npatched\nd\ne\n");
+    writeFile(destination, "file.txt", "a\nb\nc\nd\ne\n");
+    byte[] diffContents = DiffUtil.diff(left, right, VERBOSE, System.getenv());
+
+    boolean applied =
+        options.patch.tryPatchNoFuzz(
+            destination, diffContents, NO_EXCLUDED, STRIP_SLASHES, /* reverse= */ false);
+
+    assertThat(applied).isTrue();
+    assertThatPath(destination)
+        .containsFile("file.txt", "a\nb\npatched\nd\ne\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void tryPatchNoFuzz_gitApplyContextMismatch_returnsFalse() throws Exception {
+    useGitApply();
+    writeFile(left, "file.txt", "a\nb\nc\nd\ne\n");
+    writeFile(right, "file.txt", "a\nb\npatched\nd\ne\n");
+    writeFile(destination, "file.txt", "changed a\nb\nc\nd\ne\n");
+    byte[] diffContents = DiffUtil.diff(left, right, VERBOSE, System.getenv());
+
+    boolean applied =
+        options.patch.tryPatchNoFuzz(
+            destination, diffContents, NO_EXCLUDED, STRIP_SLASHES, /* reverse= */ false);
+
+    assertThat(applied).isFalse();
+  }
+
+  @Test
+  public void tryPatchNoFuzz_missingBinary_throwsIoException() throws Exception {
+    forceUseGnuPatch();
+    options.general.patchBin = "/nonexistent/patch/binary";
+    writeFile(left, "file.txt", "a\nb\nc\n");
+    writeFile(right, "file.txt", "a\nb\npatched\n");
+    writeFile(destination, "file.txt", "a\nb\nc\n");
+    byte[] diffContents = DiffUtil.diff(left, right, VERBOSE, System.getenv());
+
+    assertThrows(
+        IOException.class,
+        () ->
+            options.patch.tryPatchNoFuzz(
+                destination, diffContents, NO_EXCLUDED, STRIP_SLASHES, /* reverse= */ false));
+  }
+
   private Path createDir(Path parent, String name) throws IOException {
     Path path = parent.resolve(name);
     Files.createDirectories(path);

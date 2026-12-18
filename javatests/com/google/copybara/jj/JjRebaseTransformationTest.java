@@ -84,6 +84,18 @@ public final class JjRebaseTransformationTest {
       +patched again
       """;
 
+  private static final String PATCH_SECOND_FILE =
+      """
+      diff --git a/second.txt b/second.txt
+      --- a/second.txt
+      +++ b/second.txt
+      @@ -1,3 +1,3 @@
+       a
+       b
+      -c
+      +patched second
+      """;
+
   private static final String PATCH_NO_CONTEXT =
       """
       diff --git a/file.txt b/file.txt
@@ -123,49 +135,216 @@ public final class JjRebaseTransformationTest {
         new SkylarkTestExecutor(options)
             .addConfigFile("line3.patch", PATCH_LINE_3)
             .addConfigFile("line5.patch", PATCH_LINE_5)
+            .addConfigFile("second.patch", PATCH_SECOND_FILE)
             .addConfigFile("no_context.patch", PATCH_NO_CONTEXT)
             .addConfigFile("patches/series", "line3.patch\n")
             .addConfigFile("patches/line3.patch", PATCH_LINE_3);
   }
 
   @Test
-  public void transform_upstreamChangeNotTouchingPatch_mergesPatchIntoUpstream() throws Exception {
+  public void transform_upstreamChangeOutsidePatchContext_appliesDirectlyWithoutLoadingJjRepo()
+      throws Exception {
+    writeFile(checkoutDir, "header\na\nb\nc\n");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+    TransformWork work =
+        TransformWorks.of(checkoutDir, "message", console, DestinationReader.NOT_IMPLEMENTED)
+            .withJjRepository(_ -> {
+              throw new AssertionError("jj repository must not be loaded on clean apply");
+            })
+            .withDestinationFiles(Glob.ALL_FILES);
+
+    var _ = transformation.transform(work);
+
+    assertThatPath(checkoutDir)
+        .containsFile("file.txt", "header\na\nb\npatched\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void transform_refreshedPatchForNewUpstream_appliesDirectlyWithoutReversingOldDestination()
+      throws Exception {
+    // Destination still holds the old patched file, while the patch has been refreshed for the new
+    // upstream. Plain-apply-first succeeds without trying to reverse the refreshed patch on old
+    // destination.
+    String refreshedPatch =
+        """
+        diff --git a/file.txt b/file.txt
+        --- a/file.txt
+        +++ b/file.txt
+        @@ -1,3 +1,3 @@
+         upstream a
+         b
+        -c
+        +patched
+        """;
+    skylark.addConfigFile("refreshed.patch", refreshedPatch);
     writeFile(destinationDir, "a\nb\npatched\n");
     writeFile(checkoutDir, "upstream a\nb\nc\n");
-    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['refreshed.patch'])]");
 
     var _ = transformation.transform(newWork());
 
     assertThatPath(checkoutDir)
         .containsFile("file.txt", "upstream a\nb\npatched\n")
         .containsNoMoreFiles();
+    assertThat(Files.exists(workdir.resolve("jj_repo"))).isFalse();
   }
 
   @Test
-  public void transform_twoPatches_appliesBothOnTopOfUpstream() throws Exception {
+  public void transform_upstreamChangesContextLine_throwsStalePatch() throws Exception {
+    // Changing line 1 from 'a' to 'upstream a' is a fuzz-1 match for GNU patch, so zero-fuzz
+    // plain apply rejects it while jj merges cleanly and hands off as STALE_PATCH.
+    writeFile(destinationDir, "a\nb\npatched\n");
+    writeFile(checkoutDir, "upstream a\nb\nc\n");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThat(e.getBaseCommitId()).isNotNull();
+    assertThat(e.getRebasedCommitIds()).containsExactly(e.getTipCommitId());
+    assertThat(e.getConflictedCommitIds()).isEmpty();
+    assertThat(e).hasMessageThat().contains("line3.patch");
+    assertThat(e).hasMessageThat().contains("ends at commit " + e.getTipCommitId().id() + ".");
+    assertThat(e)
+        .hasMessageThat()
+        .contains(
+            "jj --repository " + workdir.resolve("jj_repo") + " edit " + e.getTipCommitId().id());
+    assertThatPath(checkoutCommit(e.getTipCommitId()))
+        .containsFile("file.txt", "upstream a\nb\npatched\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void transform_twoPatchesWithStaleFirstPatch_throwsStalePatchWithBothCommits()
+      throws Exception {
     writeFile(destinationDir, "a\nb\npatched\nd\npatched again\n");
     writeFile(checkoutDir, "upstream a\nb\nc\nd\ne\n");
     JjRebaseTransformation transformation =
         create("[patch.apply(patches = ['line3.patch']), patch.apply(patches = ['line5.patch'])]");
 
-    var _ = transformation.transform(newWork());
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
 
-    assertThatPath(checkoutDir)
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThat(e.getRebasedCommitIds()).hasSize(2);
+    assertThat(e.getRebasedCommitIds().get(1)).isEqualTo(e.getTipCommitId());
+    assertThat(e.getConflictedCommitIds()).isEmpty();
+    assertThat(e).hasMessageThat().contains("line3.patch");
+    assertThatPath(checkoutCommit(e.getTipCommitId()))
         .containsFile("file.txt", "upstream a\nb\npatched\nd\npatched again\n")
         .containsNoMoreFiles();
   }
 
   @Test
-  public void transform_patchAlreadyUpstream_resultMatchesUpstream() throws Exception {
+  public void transform_secondPatchStale_throwsStalePatchNamingSecondPatch() throws Exception {
+    writeFile(destinationDir, "a\nb\npatched\n");
+    Files.writeString(destinationDir.resolve("second.txt"), "a\nb\npatched second\n", UTF_8);
+    writeFile(checkoutDir, "a\nb\nc\n");
+    Files.writeString(checkoutDir.resolve("second.txt"), "upstream a\nb\nc\n", UTF_8);
+    JjRebaseTransformation transformation =
+        create("[patch.apply(patches = ['line3.patch']), patch.apply(patches = ['second.patch'])]");
+
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThat(e.getRebasedCommitIds()).hasSize(2);
+    assertThat(e.getConflictedCommitIds()).isEmpty();
+    assertThat(e).hasMessageThat().contains("second.patch");
+    assertThatPath(checkoutCommit(e.getBaseCommitId()))
+        .containsFile("file.txt", "a\nb\nc\n")
+        .containsFile("second.txt", "upstream a\nb\nc\n")
+        .containsNoMoreFiles();
+    assertThatPath(checkoutCommit(e.getTipCommitId()))
+        .containsFile("file.txt", "a\nb\npatched\n")
+        .containsFile("second.txt", "upstream a\nb\npatched second\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void transform_multiPatchTransformation_namesFailingPatchFile() throws Exception {
+    writeFile(destinationDir, "a\nb\npatched\n");
+    Files.writeString(destinationDir.resolve("second.txt"), "a\nb\npatched second\n", UTF_8);
+    writeFile(checkoutDir, "a\nb\nc\n");
+    Files.writeString(checkoutDir.resolve("second.txt"), "upstream a\nb\nc\n", UTF_8);
+    JjRebaseTransformation transformation =
+        create("[patch.apply(patches = ['line3.patch', 'second.patch'])]");
+
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThat(e).hasMessageThat().contains("'second.patch'");
+  }
+
+  @Test
+  public void transform_patchAlreadyUpstream_throwsStalePatch() throws Exception {
     // patch.apply on its own fails here: GNU patch with --forward rejects the hunk as "Reversed
-    // (or previously applied)". The jj merge sees the same change on both sides and is clean.
+    // (or previously applied)". The jj merge sees the same change on both sides and is clean, so
+    // it hands off as STALE_PATCH to drop or refresh the redundant patch file.
     writeFile(destinationDir, "a\nb\npatched\n");
     writeFile(checkoutDir, "a\nb\npatched\n");
     JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
 
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThat(e.getConflictedCommitIds()).isEmpty();
+    assertThat(e).hasMessageThat().contains("line3.patch");
+    assertThatPath(checkoutCommit(e.getTipCommitId()))
+        .containsFile("file.txt", "a\nb\npatched\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void transform_withGitApply_cleanUpgradeAppliesDirectly() throws Exception {
+    options.patch.useGitApply = true;
+    writeFile(checkoutDir, "a\nb\nc\n");
+    Files.writeString(checkoutDir.resolve("other.txt"), "upstream\n", UTF_8);
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+
     var _ = transformation.transform(newWork());
 
-    assertThatPath(checkoutDir).containsFile("file.txt", "a\nb\npatched\n").containsNoMoreFiles();
+    assertThatPath(checkoutDir)
+        .containsFile("file.txt", "a\nb\npatched\n")
+        .containsFile("other.txt", "upstream\n")
+        .containsNoMoreFiles();
+    assertThat(Files.exists(workdir.resolve("jj_repo"))).isFalse();
+  }
+
+  @Test
+  public void transform_withGitApply_stalePatchThrowsStalePatch() throws Exception {
+    options.patch.useGitApply = true;
+    writeFile(destinationDir, "a\nb\npatched\n");
+    writeFile(checkoutDir, "upstream a\nb\nc\n");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThat(e.getConflictedCommitIds()).isEmpty();
+    assertThat(e).hasMessageThat().contains("line3.patch");
+    assertThatPath(checkoutCommit(e.getTipCommitId()))
+        .containsFile("file.txt", "upstream a\nb\npatched\n")
+        .containsNoMoreFiles();
+  }
+
+  @Test
+  public void transform_staleFirstPatchAndConflictingSecondPatch_throwsConflict() throws Exception {
+    writeFile(destinationDir, "a\nb\npatched\nd\npatched again\n");
+    writeFile(checkoutDir, "upstream a\nb\nc\nd\nupstream e\n");
+    JjRebaseTransformation transformation =
+        create("[patch.apply(patches = ['line3.patch']), patch.apply(patches = ['line5.patch'])]");
+
+    PatchConflictException e =
+        assertThrows(PatchConflictException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.CONFLICT);
+    assertThat(e.getConflictedCommitIds()).isNotEmpty();
   }
 
   @Test
@@ -332,13 +511,25 @@ public final class JjRebaseTransformationTest {
     var _ = transformation.transform(newWork());
 
     assertThatPath(checkoutDir).containsFile("file.txt", "a\nb\npatched\n").containsNoMoreFiles();
-    console.assertThat().onceInLog(MessageType.INFO, ".*no destination files.*");
+  }
+
+  @Test
+  public void transform_noDestinationFilesPatchFails_throwsPlainValidationException()
+      throws Exception {
+    writeFile(checkoutDir, "upstream a\nb\nc\n");
+    JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
+
+    ValidationException e =
+        assertThrows(ValidationException.class, () -> transformation.transform(newWork()));
+
+    assertThat(e).isNotInstanceOf(PatchConflictException.class);
+    assertThat(e).hasMessageThat().contains("line3.patch");
   }
 
   @Test
   public void transform_noDestinationFilesAfterPreviousMigration_throwsValidationException()
       throws Exception {
-    writeFile(checkoutDir, "a\nb\nc\n");
+    writeFile(checkoutDir, "upstream a\nb\nc\n");
     JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
     TransformWork work = newWork().withLastRev(new DummyRevision("0"));
 
@@ -403,7 +594,7 @@ public final class JjRebaseTransformationTest {
     // jj repo loading throw if touched, proving the secondary pass skips baseline reconstruction
     // and rebase entirely.
     writeFile(destinationDir, "unrelated destination content\n");
-    writeFile(checkoutDir, "a\nb\nc\n");
+    writeFile(checkoutDir, "upstream a\nb\nc\n");
     JjRebaseTransformation transformation = create("[patch.apply(patches = ['line3.patch'])]");
     TransformWork work =
         TransformWorks.of(checkoutDir, "message", console, DestinationReader.NOT_IMPLEMENTED)
@@ -417,14 +608,16 @@ public final class JjRebaseTransformationTest {
 
     var _ = transformation.transform(work);
 
-    assertThatPath(checkoutDir).containsFile("file.txt", "a\nb\npatched\n").containsNoMoreFiles();
+    assertThatPath(checkoutDir)
+        .containsFile("file.txt", "upstream a\nb\npatched\n")
+        .containsNoMoreFiles();
     console.assertThat().onceInLog(MessageType.INFO, ".*non-primary pass.*");
   }
 
   @Test
-  public void workflow_rebasesPatchOntoNewUpstreamUsingDestinationFiles() throws Exception {
+  public void workflow_appliesPatchOntoNewUpstreamCleanly() throws Exception {
     Path upstream = tempFolder.newFolder("upstream").toPath();
-    writeFile(upstream, "upstream a\nb\nc\n");
+    writeFile(upstream, "header\na\nb\nc\n");
     Workflow<?, ?> workflow =
         loadTwoChangeWorkflow(
             "a\nb\npatched\n",
@@ -436,7 +629,7 @@ public final class JjRebaseTransformationTest {
 
     assertThat(destination.processed).hasSize(2);
     assertThat(destination.processed.get(1).getContent("file.txt"))
-        .isEqualTo("upstream a\nb\npatched\n");
+        .isEqualTo("header\na\nb\npatched\n");
   }
 
   @Test
@@ -457,13 +650,18 @@ public final class JjRebaseTransformationTest {
                 baseline_reconstruction_method = 'REVERSE_APPLY',
             )\
             """);
+    Path workflowWorkdir = tempFolder.newFolder("workflow_workdir").toPath();
 
-    workflow.run(tempFolder.newFolder("workflow_workdir").toPath(), ImmutableList.of("1"));
+    PatchConflictException e =
+        assertThrows(
+            PatchConflictException.class,
+            () -> workflow.run(workflowWorkdir, ImmutableList.of("1")));
 
-    assertThat(destination.processed).hasSize(2);
-    assertThat(destination.processed.get(1).getContent("file.txt"))
-        .isEqualTo("upstream a\nb\npatched\n");
-    assertThat(destination.processed.get(1).getContent("new.txt")).isEqualTo("fresh file\n");
+    assertThat(e.getKind()).isEqualTo(PatchConflictException.Kind.STALE_PATCH);
+    assertThatPath(checkoutCommit(workflowWorkdir, e.getTipCommitId()))
+        .containsFile("file.txt", "upstream a\nb\npatched\n")
+        .containsFile("new.txt", "fresh file\n")
+        .containsNoMoreFiles();
   }
 
   @Test
@@ -637,6 +835,23 @@ public final class JjRebaseTransformationTest {
                         .createRepo(workdir, c, Glob.ALL_FILES, "testing.destination")
                         .repo()))
         .withDestinationFiles(Glob.ALL_FILES);
+  }
+
+  private Path checkoutCommit(CommitId commitId) throws Exception {
+    return checkoutCommit(workdir, commitId);
+  }
+
+  private Path checkoutCommit(Path jjWorkdir, CommitId commitId) throws Exception {
+    Path outDir = tempFolder.newFolder().toPath();
+    CliJjRepository repo =
+        new CliJjRepository(
+            jjWorkdir.resolve("jj_repo"),
+            options.jj.jjBin,
+            options.general.getEnvironment(),
+            options.general.isVerbose(),
+            options.general.repoTimeout);
+    repo.checkout(commitId, outDir);
+    return outDir;
   }
 
   private static void writeFile(Path dir, String content) throws IOException {

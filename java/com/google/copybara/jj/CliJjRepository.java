@@ -202,6 +202,13 @@ public final class CliJjRepository implements JjRepository {
   @Override
   public RebaseResult rebaseOnto(Path dir, String message, CommitId stackRoot, CommitId stackTip)
       throws RepoException, IOException {
+    return rebaseOnto(dir, message, stackRoot, stackTip, /* materializeTip= */ true);
+  }
+
+  @Override
+  public RebaseResult rebaseOnto(
+      Path dir, String message, CommitId stackRoot, CommitId stackTip, boolean materializeTip)
+      throws RepoException, IOException {
     checkNotNull(dir);
     checkNotNull(message);
     checkNotNull(stackRoot);
@@ -232,7 +239,7 @@ public final class CliJjRepository implements JjRepository {
     CommitId newBase = commitTree(dir, message, new CommitId(parents.get(0)));
     RebaseResult result = rebase(stackRoot, stackTip, newBase);
 
-    if (!result.hasConflicts()) {
+    if (materializeTip && !result.hasConflicts()) {
       checkout(result.tipCommitId(), dir);
     }
     return result;

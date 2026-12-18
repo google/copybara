@@ -124,19 +124,39 @@ public class PatchingOptions implements Option {
   public void patch(Path rootDir, byte[] diffContents, ImmutableList<String> excludedPaths,
       int stripSlashes, boolean reverse, @Nullable Path gitDir)
       throws IOException, InsideGitDirException, ValidationException {
-    if (diffContents.length == 0) {
-      return;
-    }
-    Preconditions.checkArgument(stripSlashes >= 0, "stripSlashes must be >= 0.");
-    boolean verbose = generalOptions.isVerbose();
-    Map<String, String> env = generalOptions.getEnvironment();
-    if (shouldUsePatch(gitDir, excludedPaths)) {
-      Preconditions.checkState(excludedPaths.isEmpty(), "Not supported by GNU Patch");
-      patchWithGnuPatch(rootDir, diffContents, stripSlashes, verbose, reverse, env);
-    } else {
-      patchWithGitApply(
-          rootDir, diffContents, excludedPaths, stripSlashes, verbose, reverse, env, gitDir);
-    }
+    var _ =
+        applyDiff(
+            rootDir,
+            diffContents,
+            excludedPaths,
+            stripSlashes,
+            reverse,
+            gitDir,
+            /* strict= */ false);
+  }
+
+  /**
+   * Tries to apply the diff into a directory tree without fuzz.
+   *
+   * @return {@code true} if the diff applied cleanly (or was empty), or {@code false} if the patch
+   *     tool rejected the diff with a non-zero exit status. Environment and configuration errors
+   *     still throw.
+   */
+  public boolean tryPatchNoFuzz(
+      Path rootDir,
+      byte[] diffContents,
+      ImmutableList<String> excludedPaths,
+      int stripSlashes,
+      boolean reverse)
+      throws IOException, ValidationException {
+    return applyDiff(
+        rootDir,
+        diffContents,
+        excludedPaths,
+        stripSlashes,
+        reverse,
+        /* gitDir= */ null,
+        /* strict= */ true);
   }
 
   GeneralOptions getGeneralOptions() {
@@ -238,10 +258,40 @@ public class PatchingOptions implements Option {
     return "Mac OS X".equals(StandardSystemProperty.OS_NAME.value());
   }
 
-  private static void patchWithGitApply(Path rootDir, byte[] diffContents,
-      ImmutableList<String> excludedPaths, int stripSlashes, boolean verbose, boolean reverse,
-      Map<String, String> environment, @Nullable Path gitDir)
-      throws IOException, InsideGitDirException {
+  private boolean applyDiff(
+      Path rootDir,
+      byte[] diffContents,
+      ImmutableList<String> excludedPaths,
+      int stripSlashes,
+      boolean reverse,
+      @Nullable Path gitDir,
+      boolean strict)
+      throws IOException, ValidationException {
+    if (diffContents.length == 0) {
+      return true;
+    }
+    Preconditions.checkArgument(stripSlashes >= 0, "stripSlashes must be >= 0.");
+    boolean verbose = generalOptions.isVerbose();
+    Map<String, String> env = generalOptions.getEnvironment();
+    if (shouldUsePatch(gitDir, excludedPaths)) {
+      Preconditions.checkState(excludedPaths.isEmpty(), "Not supported by GNU Patch");
+      return patchWithGnuPatch(rootDir, diffContents, stripSlashes, verbose, reverse, env, strict);
+    }
+    return patchWithGitApply(
+        rootDir, diffContents, excludedPaths, stripSlashes, verbose, reverse, env, gitDir, strict);
+  }
+
+  private static boolean patchWithGitApply(
+      Path rootDir,
+      byte[] diffContents,
+      ImmutableList<String> excludedPaths,
+      int stripSlashes,
+      boolean verbose,
+      boolean reverse,
+      Map<String, String> environment,
+      @Nullable Path gitDir,
+      boolean strict)
+      throws IOException {
 
     GitEnvironment gitEnv = new GitEnvironment(environment);
     ImmutableList.Builder<String> params = ImmutableList.builder();
@@ -271,7 +321,11 @@ public class PatchingOptions implements Option {
           .withVerbose(verbose)
           .withInput(diffContents)
           .execute();
+      return true;
     } catch (BadExitStatusWithOutputException e) {
+      if (strict) {
+        return false;
+      }
       throw new IOException(
           String.format("Error executing 'git apply': %s. Stderr: \n%s", e.getMessage(),
               e.getOutput().getStderr()), e);
@@ -280,8 +334,15 @@ public class PatchingOptions implements Option {
     }
   }
 
-  private void patchWithGnuPatch(Path rootDir, byte[] diffContents, int stripSlashes,
-      boolean verbose, boolean reverse, Map<String, String> environment) throws IOException {
+  private boolean patchWithGnuPatch(
+      Path rootDir,
+      byte[] diffContents,
+      int stripSlashes,
+      boolean verbose,
+      boolean reverse,
+      Map<String, String> environment,
+      boolean strict)
+      throws IOException {
     ImmutableList.Builder<String> params = ImmutableList.builder();
 
     // Show verbose output unconditionally since it is helpful for debugging issues with patches.
@@ -290,6 +351,9 @@ public class PatchingOptions implements Option {
     // to be excluded
     // See: http://b/112639930
     params.add(generalOptions.patchBin, "--no-backup-if-mismatch", "-t", "-p" + stripSlashes);
+    if (strict) {
+      params.add("-F", "0");
+    }
     if (reverse) {
       params.add("-R");
     }
@@ -305,8 +369,14 @@ public class PatchingOptions implements Option {
           .withVerbose(verbose)
           .withInput(diffContents)
           .execute();
-      System.err.println(output);
+      if (!strict) {
+        System.err.println(output);
+      }
+      return true;
     } catch (BadExitStatusWithOutputException e) {
+      if (strict) {
+        return false;
+      }
       throw new IOException(
           String.format("Error executing 'patch': %s. Stderr: \n%s", e.getMessage(),
               e.getOutput().getStdout()),

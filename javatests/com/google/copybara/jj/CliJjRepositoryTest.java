@@ -520,6 +520,23 @@ public final class CliJjRepositoryTest {
   }
 
   @Test
+  public void rebaseOnto_materializeTipFalse_rebasesStackWithoutModifyingDir() throws Exception {
+    repo.init();
+    writeFile(sourceDir, "file.txt", "a\nb\nc\n");
+    repo.commitTree(sourceDir, "baseline");
+    writeFile(sourceDir, "file.txt", "a\nb\npatched\n");
+    CommitId patch = repo.commitTree(sourceDir, "patch");
+    writeFile(targetDir, "file.txt", "upstream a\nb\nc\n");
+
+    RebaseResult result =
+        repo.rebaseOnto(targetDir, "new upstream", patch, patch, /* materializeTip= */ false);
+
+    assertThat(result.hasConflicts()).isFalse();
+    assertThat(result.rebasedCommitIds()).containsExactly(result.tipCommitId());
+    assertThatPath(targetDir).containsFile("file.txt", "upstream a\nb\nc\n").containsNoMoreFiles();
+  }
+
+  @Test
   public void checkout_unknownCommitId_throwsRepoException() throws Exception {
     repo.init();
 

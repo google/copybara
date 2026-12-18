@@ -53,23 +53,28 @@ import javax.annotation.Nullable;
 import net.starlark.java.syntax.Location;
 
 /**
- * Applies a stack of patches ({@code patch.apply} transformations) to a reconstructed baseline and
- * rebases the result onto the newly imported files with a jj 3-way merge.
+ * Applies a stack of patches ({@code patch.apply} transformations) directly to the newly imported
+ * files when possible, or falls back to rebasing them from a reconstructed baseline with a jj 3-way
+ * merge.
  *
- * <p>Instead of applying each transformation to the new upstream files directly, this
- * transformation:
+ * <p>On a primary pass:
  *
  * <ol>
- *   <li>Reconstructs the unpatched baseline (V_old) by reading the destination files and applying
- *       the reverse of each transformation, in reverse order.
+ *   <li>Tries to apply all transformations sequentially to the new upstream files (V_new) with zero
+ *       fuzz. If all patches apply cleanly, succeeds immediately without reading the destination or
+ *       using jj.
+ *   <li>If any patch fails to apply directly, reconstructs the unpatched baseline (V_old) by
+ *       reading the destination files and applying the reverse of each transformation, in reverse
+ *       order.
  *   <li>Checks that applying the transformations to V_old reproduces the destination files exactly,
  *       and fails otherwise, because then V_old is wrong.
  *   <li>Applies each transformation to V_old again, creating one commit per transformation
  *       (C_1..C_N).
- *   <li>Rebases C_1..C_N onto the new upstream files (V_new) currently in the checkout directory.
- *   <li>Writes the tip of the rebased stack to the checkout directory. If any rebased commit has
- *       conflicts, fails with a {@link PatchConflictException} and keeps the conflicted stack in
- *       the jj repository.
+ *   <li>Rebases C_1..C_N onto V_new.
+ *   <li>If any rebased commit has conflicts, fails with {@link PatchConflictException} ({@link
+ *       PatchConflictException.Kind#CONFLICT}). If the rebase is clean, fails with {@link
+ *       PatchConflictException} ({@link PatchConflictException.Kind#STALE_PATCH}) so the stale
+ *       patch files can be refreshed from the rebased jj commit stack.
  * </ol>
  *
  * <p>The checkout directory must use the same layout as the destination (for example, run this
@@ -109,13 +114,25 @@ public final class JjRebaseTransformation implements Transformation {
               + " rebasing.");
       return applyTransformationsDirectly(work);
     }
-    // Read the destination into its own directory first, so that the checkout is only replaced
-    // when there is a baseline to rebuild, and so that an untouched copy of the destination files
-    // is kept for the round-trip check below.
-    Path destinationDir = Files.createTempDirectory(checkoutDir.getParent(), "jj_destination");
-    Path upstreamDir = null;
+    // Save an untouched copy of V_new before attempting direct zero-fuzz application in
+    // checkoutDir. If all patches apply cleanly, no baseline reconstruction or jj rebase is needed.
+    Path upstreamDir = Files.createTempDirectory(checkoutDir.getParent(), "jj_upstream");
+    Path destinationDir = null;
     Path baselineDir = null;
     try {
+      copyFiles(checkoutDir, upstreamDir);
+      Optional<String> stalePatch = tryApplyAllStrictly(checkoutDir);
+      if (stalePatch.isEmpty()) {
+        FileUtil.deleteRecursively(upstreamDir);
+        upstreamDir = null;
+        work.getTreeState().clearCache();
+        return TransformationStatus.success();
+      }
+      String failingPatch = stalePatch.get();
+
+      // Read the destination into its own directory so an untouched copy of the destination files
+      // is kept for the round-trip check below.
+      destinationDir = Files.createTempDirectory(checkoutDir.getParent(), "jj_destination");
       work.getDestinationReader()
           .copyDestinationFilesToDirectory(work.getDestinationFiles(), destinationDir);
       if (isEmptyDirectory(destinationDir)) {
@@ -126,15 +143,14 @@ public final class JjRebaseTransformation implements Transformation {
                   + " moved to their destination paths, and that destination_files matches them.");
         }
         // lastRev is null on a first migration and in every CHANGE_REQUEST run.
-        console.info(
-            "jj.patch_on_baseline_and_rebase: no destination files, applying transformations"
-                + " without rebasing.");
-        return applyTransformationsDirectly(work);
+        throw new ValidationException(
+            String.format(
+                "jj.patch_on_baseline_and_rebase: no destination files to rebase from, and patch"
+                    + " '%s' failed to apply directly.",
+                failingPatch));
       }
 
-      upstreamDir = Files.createTempDirectory(checkoutDir.getParent(), "jj_upstream");
       baselineDir = Files.createTempDirectory(checkoutDir.getParent(), "jj_baseline");
-      copyFiles(checkoutDir, upstreamDir);
       clearDirectory(checkoutDir);
       copyFiles(destinationDir, checkoutDir);
 
@@ -170,32 +186,49 @@ public final class JjRebaseTransformation implements Transformation {
         lastPatch = patch;
       }
 
-      clearDirectory(checkoutDir);
-      copyFiles(upstreamDir, checkoutDir);
-      FileUtil.deleteRecursively(upstreamDir);
-      upstreamDir = null;
-      work.getTreeState().clearCache();
-
       console.progress("jj: Rebasing the transformations onto the imported upstream");
+      // Always throws PatchConflictException (CONFLICT or STALE_PATCH), so skip materializing the
+      // rebased tip tree back to disk.
       RebaseResult result =
-          repo.rebaseOnto(checkoutDir, "Imported upstream", firstPatch, lastPatch);
+          repo.rebaseOnto(
+              upstreamDir, "Imported upstream", firstPatch, lastPatch, /* materializeTip= */ false);
+      Optional<String> handoff = repo.describeHandoff(result);
       if (result.hasConflicts()) {
-        String tip = result.tipCommitId().id();
         String baseMessage =
             String.format(
                 "Rebasing the transformations onto the imported upstream produced conflicts. The"
                     + " conflicted jj commit stack ends at commit %s.",
-                tip);
-        Optional<String> handoff = repo.describeHandoff(result);
-        String message = handoff.map(hint -> baseMessage + " " + hint).orElse(baseMessage);
-        throw new PatchConflictException(message, PatchConflictException.Kind.CONFLICT, result);
+                result.tipCommitId().id());
+        throw new PatchConflictException(
+            appendHandoffHint(baseMessage, handoff), PatchConflictException.Kind.CONFLICT, result);
       }
-      return TransformationStatus.success();
+      String baseMessage =
+          String.format(
+              "Rebasing the transformations onto the imported upstream succeeded cleanly, but"
+                  + " patch '%s' no longer applies directly and must be refreshed. The rebased jj"
+                  + " commit stack ends at commit %s.",
+              failingPatch, result.tipCommitId().id());
+      throw new PatchConflictException(
+          appendHandoffHint(baseMessage, handoff), PatchConflictException.Kind.STALE_PATCH, result);
     } finally {
       deleteIfPresent(destinationDir);
       deleteIfPresent(upstreamDir);
       deleteIfPresent(baselineDir);
     }
+  }
+
+  private Optional<String> tryApplyAllStrictly(Path dir) throws IOException, ValidationException {
+    for (PatchTransformation transformation : transformations) {
+      Optional<String> failedPatch = transformation.tryApplyStrictly(dir);
+      if (failedPatch.isPresent()) {
+        return failedPatch;
+      }
+    }
+    return Optional.empty();
+  }
+
+  private static String appendHandoffHint(String baseMessage, Optional<String> handoff) {
+    return handoff.map(hint -> baseMessage + " " + hint).orElse(baseMessage);
   }
 
   private static void copyFiles(Path from, Path to) throws IOException, ValidationException {

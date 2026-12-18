@@ -126,6 +126,24 @@ public interface JjRepository {
       throws RepoException, IOException;
 
   /**
+   * Snapshots {@code dir} as a new base commit and rebases {@code stackRoot::stackTip} onto it,
+   * optionally skipping materializing the rebased tip tree back into {@code dir}.
+   *
+   * <p>When {@code materializeTip} is {@code false}, implementations may leave {@code dir}
+   * untouched even when the rebase has no conflicts, avoiding unnecessary file writes or tree reads
+   * when the caller only needs the rebased commit stack for handoff.
+   *
+   * @implSpec The default implementation delegates to {@link #rebaseOnto(Path, String, CommitId,
+   *     CommitId)}, which always materializes the rebased tip into {@code dir} when there are no
+   *     conflicts.
+   */
+  default RebaseResult rebaseOnto(
+      Path dir, String message, CommitId stackRoot, CommitId stackTip, boolean materializeTip)
+      throws RepoException, IOException {
+    return rebaseOnto(dir, message, stackRoot, stackTip);
+  }
+
+  /**
    * Returns a human-readable hint explaining how to inspect or resolve the rebased stack described
    * by {@code result} in this repository backend, if available.
    */

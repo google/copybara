@@ -19,12 +19,15 @@ package com.google.copybara.transform.patch;
 import static com.google.common.truth.Truth.assertThat;
 import static com.google.copybara.testing.FileSubjects.assertThatPath;
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.Assert.assertThrows;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.copybara.Transformation;
 import com.google.copybara.config.ConfigFile;
 import com.google.copybara.config.MapConfigFile;
+import com.google.copybara.config.PathBasedConfigFile;
+import com.google.copybara.exception.ValidationException;
 import com.google.copybara.git.GitRepository;
 import com.google.copybara.testing.OptionsBuilder;
 import com.google.copybara.testing.SkylarkTestExecutor;
@@ -605,6 +608,60 @@ public class PatchTransformationTest {
     skylark.evalFails(
         "patch.resolve_series(series = '   ')",
         "Series parameter is required and cannot be empty\\.");
+  }
+
+  @Test
+  public void tryApplyStrictly_missingDirectory_returnsFailingPatch() throws Exception {
+    PatchTransformation transform =
+        new PatchTransformation(
+            ImmutableList.of(patchFile),
+            EXCLUDED_FROM_PATCH,
+            patchingOptions,
+            /* reverse= */ false,
+            /* strip= */ 1,
+            /* directory= */ "nonexistent/",
+            Location.BUILTIN);
+
+    assertThat(transform.tryApplyStrictly(checkoutDir)).hasValue(patchFile.path());
+  }
+
+  @Test
+  public void tryApplyStrictly_emptyPatchWithMissingDirectory_returnsEmpty() throws Exception {
+    Path emptyPatchPath = Files.write(checkoutDir.resolve("empty.patch"), new byte[0]);
+    ConfigFile emptyPatch =
+        new PathBasedConfigFile(emptyPatchPath, checkoutDir, /* identifierPrefix= */ null);
+    PatchTransformation transform =
+        new PatchTransformation(
+            ImmutableList.of(emptyPatch),
+            EXCLUDED_FROM_PATCH,
+            patchingOptions,
+            /* reverse= */ false,
+            /* strip= */ 1,
+            /* directory= */ "nonexistent/",
+            Location.BUILTIN);
+
+    assertThat(transform.tryApplyStrictly(checkoutDir)).isEmpty();
+  }
+
+  @Test
+  public void tryApplyStrictly_unreadablePatch_throwsValidationException() {
+    ConfigFile missingPatch =
+        new PathBasedConfigFile(
+            checkoutDir.resolve("missing.patch"), checkoutDir, /* identifierPrefix= */ null);
+    PatchTransformation transform =
+        new PatchTransformation(
+            ImmutableList.of(missingPatch),
+            EXCLUDED_FROM_PATCH,
+            patchingOptions,
+            /* reverse= */ false,
+            /* strip= */ 1,
+            /* directory= */ "",
+            Location.BUILTIN);
+
+    ValidationException thrown =
+        assertThrows(ValidationException.class, () -> transform.tryApplyStrictly(checkoutDir));
+
+    assertThat(thrown).hasMessageThat().contains("missing.patch");
   }
 
   /**

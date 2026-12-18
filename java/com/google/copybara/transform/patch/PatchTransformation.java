@@ -28,7 +28,9 @@ import com.google.copybara.exception.ValidationException;
 import com.google.copybara.util.InsideGitDirException;
 import com.google.copybara.util.console.Console;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 import net.starlark.java.syntax.Location;
@@ -69,13 +71,49 @@ public class PatchTransformation implements Transformation {
     try {
       patch(work.getConsole(), work.getCheckoutDir(), /*gitDir=*/null);
     } catch (InsideGitDirException e) {
-      throw new ValidationException(String.format(
-          "Cannot use patch.apply because Copybara temporary directory (%s) is inside a git"
-              + " directory (%s). Please remove the git repository or use %s flag.",
-          e.getPath(), e.getGitDirPath(), OUTPUT_ROOT_FLAG)
-      );
+      throw new ValidationException(
+          String.format(
+              "Cannot use patch.apply because Copybara temporary directory (%s) is inside a git"
+                  + " directory (%s). Please remove the git repository or use %s flag.",
+              e.getPath(), e.getGitDirPath(), OUTPUT_ROOT_FLAG));
     }
     return TransformationStatus.success();
+  }
+
+  /**
+   * Tries to apply all patches in this transformation to {@code checkoutDir} with zero fuzz,
+   * without logging to a console.
+   *
+   * @return the path of the first patch file that failed to apply, or empty if all patches applied
+   *     cleanly.
+   */
+  public Optional<String> tryApplyStrictly(Path checkoutDir)
+      throws IOException, ValidationException {
+    Path targetDir = checkoutDir.resolve(directory);
+    for (ConfigFile patch : patches) {
+      if (options.isSkippedPatch(patch)) {
+        continue;
+      }
+      byte[] diffContents;
+      try {
+        diffContents = patch.readContentBytes();
+      } catch (IOException e) {
+        throw new ValidationException(
+            String.format("Error applying patch %s: %s", patch.getIdentifier(), e.getMessage()), e);
+      }
+      if (diffContents.length == 0) {
+        continue;
+      }
+      if (!Files.isDirectory(targetDir)) {
+        return Optional.of(patch.path());
+      }
+      boolean applied =
+          options.tryPatchNoFuzz(targetDir, diffContents, excludedPaths, strip, reverse);
+      if (!applied) {
+        return Optional.of(patch.path());
+      }
+    }
+    return Optional.empty();
   }
 
   public void patch(Console console, Path checkoutDir, @Nullable Path gitDir)
