@@ -212,6 +212,12 @@ public class GitHubPrOrigin implements Origin<GitRevision> {
     this.gitRepositoryHook = gitRepositoryHook;
   }
 
+  /** Returns the origin-level patch transformation, or {@code null} if none is configured. */
+  @Nullable
+  public PatchTransformation getPatchTransformation() {
+    return patchTransformation;
+  }
+
   @Override
   public GitRevision resolve(String reference) throws RepoException, ValidationException {
     checkCondition(reference != null, ""

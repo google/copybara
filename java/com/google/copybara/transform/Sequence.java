@@ -177,7 +177,6 @@ public class Sequence implements Transformation {
     return new Sequence(profiler, name, workflowOptions, list.build().reverse(), noopBehavior);
   }
 
-  @VisibleForTesting
   public ImmutableList<Transformation> getSequence() {
     return sequence;
   }

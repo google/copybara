@@ -203,6 +203,12 @@ public class GitOrigin implements Origin<GitRevision> {
     return approvalsProvider;
   }
 
+  /** Returns the origin-level patch transformation, or {@code null} if none is configured. */
+  @Nullable
+  public PatchTransformation getPatchTransformation() {
+    return patchTransformation;
+  }
+
   @Override
   public Reader<GitRevision> newReader(Glob originFiles, Authoring authoring) {
     return new ReaderImpl(

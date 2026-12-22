@@ -257,6 +257,11 @@ public class Workflow<O extends Revision, D extends Revision> implements Migrati
     return transformation;
   }
 
+  /** Transformation to run after a merge import before writing to the destination. */
+  public Transformation getAfterMergeTransformations() {
+    return afterMergeTransformations;
+  }
+
   public boolean isAskForConfirmation() {
     return askForConfirmation;
   }
