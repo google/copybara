@@ -16,6 +16,7 @@
 
 package com.google.copybara.folder;
 
+import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
@@ -199,4 +200,10 @@ public class FolderDestination implements Destination<Revision> {
     return ImmutableSetMultimap.of("type", getType());
   }
 
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this)
+        .add("localFolder", folderDestinationOptions.localFolder)
+        .toString();
+  }
 }

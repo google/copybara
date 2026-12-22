@@ -17,7 +17,10 @@
 package com.google.copybara.transform.patch;
 
 import static com.google.common.base.Preconditions.checkNotNull;
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.copybara.GeneralOptions.OUTPUT_ROOT_FLAG;
+
+import com.google.common.base.MoreObjects;
 
 import com.google.common.collect.ImmutableList;
 import com.google.copybara.TransformWork;
@@ -146,6 +149,18 @@ public class PatchTransformation implements Transformation {
   public Transformation reverse() {
     return new PatchTransformation(
         patches.reverse(), excludedPaths, options, !reverse, strip, directory, location);
+  }
+
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this)
+        .add("patches", patches.stream().map(ConfigFile::path).collect(toImmutableList()))
+        .add("excludedPaths", excludedPaths)
+        .add("reverse", reverse)
+        .add("strip", strip)
+        .add("directory", directory)
+        .add("location", location)
+        .toString();
   }
 
   @Override

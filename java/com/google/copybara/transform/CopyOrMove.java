@@ -138,6 +138,8 @@ public class CopyOrMove implements Transformation {
         .add("regexGroups", regexGroups)
         .add("paths", paths)
         .add("overwrite", overwrite)
+        .add("isCopy", isCopy)
+        .add("location", location)
         .toString();
   }
 

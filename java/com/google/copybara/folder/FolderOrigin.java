@@ -18,6 +18,7 @@ package com.google.copybara.folder;
 
 import static com.google.copybara.exception.ValidationException.checkCondition;
 
+import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableListMultimap;
@@ -151,5 +152,15 @@ public class FolderOrigin implements Origin<FolderRevision> {
   @Override
   public ImmutableSetMultimap<String, String> describe(Glob destinationFiles) {
     return ImmutableSetMultimap.of("type", getType());
+  }
+
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this)
+        .add("author", author)
+        .add("message", message)
+        .add("copySymlinkStrategy", copySymlinkStrategy)
+        .add("version", version)
+        .toString();
   }
 }

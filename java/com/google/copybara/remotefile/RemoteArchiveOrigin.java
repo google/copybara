@@ -18,6 +18,7 @@ package com.google.copybara.remotefile;
 
 import static com.google.copybara.Origin.Reader.ChangesResponse.noChanges;
 
+import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
@@ -339,5 +340,18 @@ public class RemoteArchiveOrigin implements Origin<RemoteArchiveRevision> {
       credentials.addAll(auth.describeCredentials());
     }
     return credentials.build();
+  }
+
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this)
+        .add("author", author)
+        .add("message", message)
+        .add("archiveSourceUrl", archiveSourceUrl)
+        .add("remoteFileType", remoteFileType)
+        .add("versionList", versionList)
+        .add("versionSelector", versionSelector)
+        .add("versionResolver", versionResolver)
+        .toString();
   }
 }

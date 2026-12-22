@@ -22,6 +22,7 @@ import static com.google.copybara.git.GitModule.PRIMARY_BRANCHES;
 import static com.google.copybara.git.github.api.UpdatePullRequest.State.OPEN;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
 import com.google.common.collect.ImmutableList;
@@ -449,5 +450,25 @@ public class GitHubPrDestination implements Destination<GitRevision> {
       }
     }
     return resolvedDestinationRef;
+  }
+
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this)
+        .add("url", url)
+        .add("destinationRef", destinationRef)
+        .add("prBranch", prBranch)
+        .add("partialFetch", partialFetch)
+        .add("draft", draft)
+        .add("primaryBranchMigrationMode", primaryBranchMigrationMode)
+        .add("title", title)
+        .add("body", body)
+        .add("updateDescription", updateDescription)
+        .add("ghHost", ghHost.getHost())
+        .add("assignees", assignees)
+        .add("checker", checker)
+        .add("endpointChecker", endpointChecker)
+        .add("integrates", integrates)
+        .toString();
   }
 }

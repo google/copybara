@@ -21,6 +21,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static java.util.stream.Collectors.joining;
 
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.MoreObjects;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.copybara.TransformWork;
@@ -130,6 +131,19 @@ public final class QuiltTransformation implements Transformation {
         location,
         patchesDirName,
         stripHunkHeaders);
+  }
+
+  @Override
+  public String toString() {
+    return MoreObjects.toStringHelper(this)
+        .add("series", series.map(ConfigFile::path).orElse(null))
+        .add("patchFiles", patchFiles.stream().map(ConfigFile::path).collect(toImmutableList()))
+        .add("reverse", reverse)
+        .add("directory", directory)
+        .add("location", location)
+        .add("patchesDirName", patchesDirName)
+        .add("stripHunkHeaders", stripHunkHeaders)
+        .toString();
   }
 
   @Override
