@@ -31,6 +31,8 @@ import com.google.copybara.git.github.api.Review;
 import com.google.copybara.git.github.util.GitHubIdentifier;
 import com.google.copybara.util.console.Console;
 import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.function.Function;
 import javax.annotation.Nullable;
 
@@ -242,8 +244,17 @@ public class GitHubPreSubmitApprovalsProvider implements ApprovalsProvider {
 
   private ImmutableList<String> extractHeadApprovers(
       ImmutableList<Review> reviews, String headSha) {
-    return reviews.stream()
-        .filter(review -> review.isApproved() && review.getCommitId().equals(headSha))
+    Map<String, Review> latestByUser = new LinkedHashMap<>();
+    for (Review review : reviews) {
+      if (!review.isOpinionated()
+          || review.getUser() == null
+          || review.getUser().getLogin() == null) {
+        continue;
+      }
+      latestByUser.put(review.getUser().getLogin(), review);
+    }
+    return latestByUser.values().stream()
+        .filter(review -> review.isApproved() && headSha.equals(review.getCommitId()))
         .map(review -> review.getUser().getLogin())
         .collect(toImmutableList());
   }

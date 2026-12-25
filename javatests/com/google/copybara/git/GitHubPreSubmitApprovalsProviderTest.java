@@ -765,4 +765,65 @@ public final class GitHubPreSubmitApprovalsProviderTest {
                 "GitHub user 'copybarareviewer' approved change with sha"
                     + " '5a4c8dae133a7e12407449296b06a9a4f09443d3'."));
   }
+
+  @Test
+  public void testPresubmitApprovals_latestOpinionatedReviewSupersedesApproval() throws Exception {
+    gitTestUtil.mockApi(
+        eq("GET"),
+        eq("https://api.github.com/orgs/google"),
+        GitTestUtil.mockResponse("{\"two_factor_requirement_enabled\":true}"));
+    gitTestUtil.mockApi(
+        eq("GET"),
+        eq("https://api.github.com/repos/google/copybara/pulls/1/reviews?per_page=100"),
+        GitTestUtil.mockResponse(
+            "["
+                + "{\"user\":{\"login\":\"revoked_reviewer\"},\"state\":\"APPROVED\","
+                + "\"commit_id\":\"3368ee55bcad7df67a18b588144e0888d6fa93ac\"},"
+                + "{\"user\":{\"login\":\"revoked_reviewer\"},\"state\":\"CHANGES_REQUESTED\","
+                + "\"commit_id\":\"3368ee55bcad7df67a18b588144e0888d6fa93ac\"},"
+                + "{\"user\":{\"login\":\"kept_reviewer\"},\"state\":\"APPROVED\","
+                + "\"commit_id\":\"3368ee55bcad7df67a18b588144e0888d6fa93ac\"},"
+                + "{\"user\":{\"login\":\"kept_reviewer\"},\"state\":\"COMMENTED\","
+                + "\"commit_id\":\"3368ee55bcad7df67a18b588144e0888d6fa93ac\"}"
+                + "]"));
+    ApprovalsProvider underTest = getApprovalProviderUnderTest(builder.github);
+    ImmutableListMultimap<String, String> labels =
+        ImmutableListMultimap.of(
+            GitHubPrOrigin.GITHUB_BASE_BRANCH_SHA1,
+            "5a4c8dae133a7e12407449296b06a9a4f09443d3",
+            GitHubPrOrigin.GITHUB_BASE_BRANCH,
+            "main",
+            GitHubPrOrigin.GITHUB_PR_NUMBER_LABEL,
+            "1",
+            GitHubPrOrigin.GITHUB_PR_HEAD_SHA,
+            "3368ee55bcad7df67a18b588144e0888d6fa93ac",
+            GitHubPrOrigin.GITHUB_PR_USER,
+            "copybaraauthor");
+    ImmutableList<ChangeWithApprovals> changes =
+        generateChangeList(
+            "google/copybara",
+            ImmutableMap.of("3368ee55bcad7df67a18b588144e0888d6fa93ac", labels),
+            "3368ee55bcad7df67a18b588144e0888d6fa93ac");
+    ApprovalsResult approvalsResult =
+        underTest.computeApprovals(changes, /* labelFinder= */ null, console);
+    assertThat(Iterables.getOnlyElement(approvalsResult.getChanges()).getPredicates())
+        .containsExactly(
+            new StatementPredicate(
+                GitHubSecuritySettingsValidator.TWO_FACTOR_PREDICATE_TYPE,
+                "Whether the organization that the change originated from has two factor"
+                    + " authentication requirement enabled.",
+                PROJECT_URL),
+            new UserPredicate(
+                "kept_reviewer",
+                UserPredicate.UserPredicateType.LGTM,
+                PROJECT_URL,
+                "GitHub user 'kept_reviewer' approved pull request associated with commit sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac' at HEAD"),
+            new UserPredicate(
+                "copybaraauthor",
+                UserPredicate.UserPredicateType.OWNER,
+                PROJECT_URL,
+                "GitHub user 'copybaraauthor' authored change with sha"
+                    + " '3368ee55bcad7df67a18b588144e0888d6fa93ac'."));
+  }
 }

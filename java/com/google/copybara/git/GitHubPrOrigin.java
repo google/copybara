@@ -82,7 +82,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -948,8 +950,8 @@ public class GitHubPrOrigin implements Origin<GitRevision> {
     HEAD_COMMIT_APPROVED {
       @Override
       boolean shouldMigrate(ImmutableList<Review> reviews, String sha) {
-        return reviews.stream()
-            .filter(e -> e.getCommitId().equals(sha))
+        return latestOpinionatedReviews(reviews).stream()
+            .filter(e -> sha.equals(e.getCommitId()))
             .anyMatch(Review::isApproved);
       }
     },
@@ -959,7 +961,7 @@ public class GitHubPrOrigin implements Origin<GitRevision> {
     ANY_COMMIT_APPROVED {
       @Override
       boolean shouldMigrate(ImmutableList<Review> reviews, String sha) {
-        return reviews.stream().anyMatch(Review::isApproved);
+        return latestOpinionatedReviews(reviews).stream().anyMatch(Review::isApproved);
       }
     },
     /**
@@ -1001,6 +1003,24 @@ public class GitHubPrOrigin implements Origin<GitRevision> {
     }
 
     abstract boolean shouldMigrate(ImmutableList<Review> reviews, String sha);
+
+    /**
+     * Collapses chronological REST reviews to each reviewer's latest opinionated review ({@code
+     * APPROVED}, {@code CHANGES_REQUESTED}, or {@code DISMISSED}), so that a subsequent {@code
+     * CHANGES_REQUESTED} or {@code DISMISSED} supersedes an earlier {@code APPROVED} review.
+     */
+    private static ImmutableList<Review> latestOpinionatedReviews(ImmutableList<Review> reviews) {
+      Map<String, Review> latestByUser = new LinkedHashMap<>();
+      for (Review review : reviews) {
+        if (!review.isOpinionated()
+            || review.getUser() == null
+            || review.getUser().getLogin() == null) {
+          continue;
+        }
+        latestByUser.put(review.getUser().getLogin(), review);
+      }
+      return ImmutableList.copyOf(latestByUser.values());
+    }
   }
 
   @AutoValue

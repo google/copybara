@@ -69,6 +69,18 @@ public class Review {
     return "APPROVED".equals(getState());
   }
 
+  /**
+   * Returns whether this review carries an opinionated state ({@code APPROVED}, {@code
+   * CHANGES_REQUESTED}, or {@code DISMISSED}). Non-opinionated states such as {@code COMMENTED} do
+   * not supersede a reviewer's prior approval or change request.
+   */
+  public boolean isOpinionated() {
+    String currentState = getState();
+    return "APPROVED".equals(currentState)
+        || "CHANGES_REQUESTED".equals(currentState)
+        || "DISMISSED".equals(currentState);
+  }
+
   public AuthorAssociation getAuthorAssociation() throws RepoException {
     if (authorAssociation == null) {
       return AuthorAssociation.NONE;

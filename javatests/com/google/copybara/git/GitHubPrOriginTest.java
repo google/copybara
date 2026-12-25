@@ -1260,6 +1260,134 @@ public class GitHubPrOriginTest {
         .containsExactly("APPROVED_MEMBER", "COMMENTED_OTHER", "APPROVED_COLLABORATOR");
   }
 
+  @Test
+  public void testReviewApprovers_latestOpinionatedReviewSupersedesApproval() throws Exception {
+    GitRepository remote = gitUtil.mockRemoteRepo("github.com/google/example");
+    addFiles(
+        remote, "base", ImmutableMap.<String, String>builder().put("test.txt", "a").buildOrThrow());
+    String prHeadSha1 = remote.parseRef("HEAD");
+    remote.simpleCommand("update-ref", GitHubUtil.asHeadRef(123), prHeadSha1);
+    MockPullRequest.create(gitUtil).setState("open").setPrNumber(123).mock();
+
+    // APPROVED followed by CHANGES_REQUESTED by the same reviewer must not satisfy approval gates.
+    gitUtil.mockApi(
+        "GET",
+        "https://api.github.com/repos/google/example/pulls/123/reviews?per_page=100",
+        mockResponse(
+            toJson(
+                ImmutableList.of(
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "APPROVED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1),
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "CHANGES_REQUESTED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1)))));
+
+    assertThrows(
+        MissingPreconditionException.class,
+        () ->
+            createGitHubPrOrigin(
+                    "review_state = 'HEAD_COMMIT_APPROVED'",
+                    "review_approvers = [\"MEMBER\"]")
+                .resolve("123"));
+    assertThrows(
+        MissingPreconditionException.class,
+        () ->
+            createGitHubPrOrigin(
+                    "review_state = 'ANY_COMMIT_APPROVED'",
+                    "review_approvers = [\"MEMBER\"]")
+                .resolve("123"));
+
+    // Non-opinionated COMMENTED after APPROVED must preserve approval.
+    gitUtil.mockApi(
+        "GET",
+        "https://api.github.com/repos/google/example/pulls/123/reviews?per_page=100",
+        mockResponse(
+            toJson(
+                ImmutableList.of(
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "APPROVED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1),
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "COMMENTED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1)))));
+
+    GitRevision preserved =
+        createGitHubPrOrigin(
+                "review_state = 'HEAD_COMMIT_APPROVED'",
+                "review_approvers = [\"MEMBER\"]")
+            .resolve("123");
+    assertThat(preserved.associatedLabels().get(GitHubPrOrigin.GITHUB_PR_REVIEWER_APPROVER))
+        .containsExactly("MEMBER_REVIEWER");
+
+    // Re-approval after CHANGES_REQUESTED must satisfy HEAD_COMMIT_APPROVED again.
+    gitUtil.mockApi(
+        "GET",
+        "https://api.github.com/repos/google/example/pulls/123/reviews?per_page=100",
+        mockResponse(
+            toJson(
+                ImmutableList.of(
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "APPROVED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1),
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "CHANGES_REQUESTED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1),
+                    ImmutableMap.of(
+                        "user",
+                        ImmutableMap.of("login", "MEMBER_REVIEWER"),
+                        "state",
+                        "APPROVED",
+                        "author_association",
+                        "MEMBER",
+                        "commit_id",
+                        prHeadSha1)))));
+
+    GitRevision reapproved =
+        createGitHubPrOrigin(
+                "review_state = 'HEAD_COMMIT_APPROVED'",
+                "review_approvers = [\"MEMBER\"]")
+            .resolve("123");
+    assertThat(reapproved.associatedLabels().get(GitHubPrOrigin.GITHUB_PR_REVIEWER_APPROVER))
+        .containsExactly("MEMBER_REVIEWER");
+  }
+
 
   @Test
   public void testHttprUrl() throws Exception {
